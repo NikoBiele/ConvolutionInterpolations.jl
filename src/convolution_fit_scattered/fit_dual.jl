@@ -69,7 +69,7 @@ the diagonal entry of `G[k + 1]` for mode `j`, exactly zero where a polynomial h
 difference."""
 function _dual_axis_modes(kernel::Symbol, n::Int, q::Int, ::Type{F}) where {F}
     ng = get_equations_for_degree(kernel) - 1                   # ghosts per side
-    ghost = get_polynomial_ghost_coeffs(:poly, kernel)
+    ghost = _scattered_ghost_rule(:poly, kernel)
     n_full = n + 2 * ng
     E = Matrix(_scattered_extension((n_full,), (n,), (ng,), (ghost,), (ghost,), F))
     G = Vector{Matrix{F}}(undef, q + 1)
@@ -393,8 +393,10 @@ end
 the largest data misfit (`Inf` if the dense system is singular)."""
 function _scattered_dual(pts::AbstractMatrix{F}, f::Vector{F}, kernels::NTuple{D,Symbol},
                          axes::NTuple{D,<:AbstractRange}, q::Int, verbose::Bool) where {F,D}
-    A_full, S, _ = _scattered_uniform_parts(pts, kernels, axes)
-    A = A_full * S                                    # collocation on the interior unknowns
+    # collocation on the interior unknowns: built with one column per data point, then
+    # also stored with one row per data point
+    At = _scattered_interior_collocation(pts, kernels, axes)
+    A = sparse(At')
     Np, n = size(A)
     n_int = ntuple(d -> length(axes[d]), D)
 
@@ -414,7 +416,7 @@ function _scattered_dual(pts::AbstractMatrix{F}, f::Vector{F}, kernels::NTuple{D
     else
         ratio = _DUAL_WEIGHT_RATIO
     end
-    sys = (A = A, At = sparse(A'), tail = tail, n_tail = n_tail, tail_qr = qr(A * tail),
+    sys = (A = A, At = At, tail = tail, n_tail = n_tail, tail_qr = qr(A * tail),
            V = ntuple(d -> modes[d].V, D),                # grid to modes, as a right factor
            # modes to grid, as a right factor
            Vt = ntuple(d -> Matrix(transpose(modes[d].V)), D),

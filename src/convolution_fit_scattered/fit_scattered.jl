@@ -36,7 +36,11 @@ Two modes:
 # Keyword Arguments
 - `kernel::Union{Symbol,NTuple{D,Symbol}}=:auto`: on a uniform grid any kernel
   with a polynomial boundary-condition table (`:a3`, `:a4`, `:a5`, `:a7`,
-  `:b5`...`:b13`); on a nonuniform grid (`grid = :adaptive` or user axes) `:n3`
+  `:b5`...`:b13`), and for `mode = :exact` also `:a1`. `:a1` has no ghost
+  points and a data point touches only two knots per axis, which keeps the
+  memory of the fit small in many dimensions; its accuracy is that of linear
+  interpolation between the fitted knots, and it needs at least `q + 1` knots
+  per axis. On a nonuniform grid (`grid = :adaptive` or user axes) `:n3`
   or a `:b` kernel, the kernels that support nonuniform grids. `:auto` depends
   on the mode and the dimension. For `:smooth`, and for `:exact` in 1D, it is
   `:b5` in 1-3D: the accuracy of a `:b` kernel at a cost that is small once a
@@ -309,15 +313,30 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
                           _default_roughness_order(mode, kernels[d], ns[d], true, D), D)
     else
         for k in kernels
-            haskey(POLYNOMIAL_GHOST_COEFFS, k) && k !== :n3 ||
-                throw(ArgumentError("fit_scattered requires a kernel with a polynomial " *
-                                    "boundary-condition table; :$k is not supported."))
+            if k === :a1
+                # no ghost points: the fit has nothing to hold the ends of a smoothed grid
+                mode === :exact ||
+                    throw(ArgumentError("kernel = :a1 is supported with mode = :exact " *
+                                        "only."))
+            elseif !haskey(POLYNOMIAL_GHOST_COEFFS, k) || k === :n3
+                throw(ArgumentError("fit_scattered requires :a1 or a kernel with a " *
+                                    "polynomial boundary-condition table; :$k is not " *
+                                    "supported."))
+            end
         end
-        G  = ntuple(d -> get_polynomial_ghost_coeffs(:poly, kernels[d]), D)
-        # BC stencil width (:poly is the widest rule)
-        ns = ntuple(d -> size(G[d], 2), D)
+        G  = ntuple(d -> _scattered_ghost_rule(:poly, kernels[d]), D)
+        # BC stencil width (:poly is the widest rule); zero for a kernel without ghosts
+        width = ntuple(d -> size(G[d], 2), D)
         qv = ntuple(d -> q !== :auto ? q::Int :                      # roughness orders
-                        _default_roughness_order(mode, kernels[d], ns[d], false, D), D)
+                        _default_roughness_order(mode, kernels[d], width[d], false, D), D)
+        # fewest knots per axis: the stencil of the ghost rule, or without ghosts the
+        # knots that one roughness difference spans
+        ns = ntuple(D) do d
+            if width[d] == 0
+                return qv[d] + 1
+            end
+            return width[d]
+        end
     end
 
     # ---- bounding box ---------------------------------------------------------
@@ -339,8 +358,10 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
     if n_given !== nothing
         for d in 1:D
             n_given[d] >= ns[d] ||
-                throw(ArgumentError("gridsize[$d] = $(n_given[d]) is below the boundary-" *
-                                    "condition stencil width $(ns[d]) for :$(kernels[d])."))
+                throw(ArgumentError("gridsize[$d] = $(n_given[d]) is below the " *
+                                    "$(ns[d]) knots that :$(kernels[d]) needs on an " *
+                                    "axis: the stencil of its boundary condition, or " *
+                                    "q + 1 knots for a kernel without ghost points."))
         end
     end
 

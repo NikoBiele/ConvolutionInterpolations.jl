@@ -24,6 +24,17 @@ function _scattered_operators(pts::AbstractMatrix{F}, kernels::NTuple{D,Symbol},
     return A * S, R * S
 end
 
+"""Ghost rule of a uniform kernel under the boundary condition `bc`: row `g` holds the
+weights that build the g-th ghost of one end from the nearest interior knots
+(`get_polynomial_ghost_coeffs`). A kernel that spans a single interval, such as `:a1`, has
+no ghosts and gets an empty rule, with which `_scattered_extension` is the identity."""
+function _scattered_ghost_rule(bc::Symbol, kernel::Symbol)
+    if get_equations_for_degree(kernel) == 1
+        return Matrix{Int}(undef, 0, 0)
+    end
+    return get_polynomial_ghost_coeffs(bc, kernel)
+end
+
 """Collocation matrix `A` on the full (ghost-extended) uniform grid, the extension `S` from
 the interior unknowns to the full grid, and the full grid size. `A * S` is the collocation
 matrix of the fit on the interior unknowns; `_scattered_operators` adds the roughness
@@ -35,9 +46,11 @@ function _scattered_uniform_parts(pts::AbstractMatrix{F}, kernels::NTuple{D,Symb
     eqs = ntuple(d -> get_equations_for_degree(kernels[d]), D)
     ng  = ntuple(d -> eqs[d] - 1, D)                       # ghosts per side
     # left ghost rule per axis
-    Gl  = ntuple(d -> get_polynomial_ghost_coeffs(bc[d][1], kernels[d]), D)
+    Gl  = ntuple(d -> kernels[d] == :a1 ? LINEAR_GHOST_MATRIX : 
+                        get_polynomial_ghost_coeffs(bc[d][1], kernels[d]), D)
     # right ghost rule per axis
-    Gr  = ntuple(d -> get_polynomial_ghost_coeffs(bc[d][2], kernels[d]), D)
+    Gr  = ntuple(d -> kernels[d] == :a1 ? LINEAR_GHOST_MATRIX : 
+                        get_polynomial_ghost_coeffs(bc[d][2], kernels[d]), D)
     n_int   = ntuple(d -> length(axes[d]), D)
     h       = ntuple(d -> F(step(axes[d])), D)
     n_full  = ntuple(d -> n_int[d] + 2ng[d], D)
@@ -156,6 +169,86 @@ function _scattered_collocation(pts::AbstractMatrix{F}, kernels::NTuple{D,Symbol
         end
     end
     return sparse(I_, J_, V_, Np, prod(n_full))
+end
+
+"""Collocation matrix of the fit on the interior unknowns of a uniform grid, transposed:
+column `i` holds the weights of data point `i` at the interior knots, so the result is
+`(A * S)'` for the `A` and `S` of `_scattered_uniform_parts`. The weights of a point are
+folded through the ghost rule one axis at a time and then multiplied over the axes, so
+neither the collocation on the ghost-extended grid nor the extension of the whole grid is
+formed; in many dimensions those two are far larger than the result."""
+function _scattered_interior_collocation(pts::AbstractMatrix{F},
+                                         kernels::NTuple{D,Symbol},
+                                         axes::NTuple{D,<:AbstractRange};
+                                         bc::NTuple{D,Tuple{Symbol,Symbol}} =
+                                             ntuple(_ -> (:poly, :poly), D)) where {F,D}
+    Np      = size(pts, 2)
+    eqs     = ntuple(d -> get_equations_for_degree(kernels[d]), D)
+    ng      = ntuple(d -> eqs[d] - 1, D)                   # ghosts per side
+    n_int   = ntuple(d -> length(axes[d]), D)
+    h       = ntuple(d -> F(step(axes[d])), D)
+    n_full  = ntuple(d -> n_int[d] + 2ng[d], D)
+    x0_full = ntuple(d -> F(first(axes[d])) - ng[d] * h[d], D)
+
+    # the extension of one axis, transposed: column j lists the interior knots that the
+    # full-grid knot j is a combination of (itself, or the ghost rule's stencil)
+    Et = ntuple(D) do d
+        Gl = _scattered_ghost_rule(bc[d][1], kernels[d])
+        Gr = _scattered_ghost_rule(bc[d][2], kernels[d])
+        E  = _scattered_extension((n_full[d],), (n_int[d],), (ng[d],), (Gl,), (Gr,), F)
+        sparse(transpose(E))
+    end
+    kers = ntuple(d -> ConvolutionKernel(Val(kernels[d]), Val(0)), D)
+    fold = ntuple(d -> zeros(F, n_int[d]), D)    # one point's weights at the interior knots
+    k_lo = zeros(Int, D)                         # first and last interior knot per axis
+    k_hi = zeros(Int, D)                         # that carries a weight of the point
+    lin  = LinearIndices(n_int)
+
+    stencil_max = prod(d -> 2eqs[d], 1:D)
+    colptr = Vector{Int}(undef, Np + 1)
+    colptr[1] = 1
+    rowval = Vector{Int}(undef, 0);  sizehint!(rowval, Np * stencil_max)
+    nzval  = Vector{F}(undef, 0);    sizehint!(nzval, Np * stencil_max)
+
+    for i in 1:Np
+        for d in 1:D
+            pos  = (pts[d, i] - x0_full[d]) / h[d] + 1                 # 1-based
+            base = floor(Int, pos)
+            j_lo = max(1, base - eqs[d] + 1)
+            j_hi = min(n_full[d], base + eqs[d])
+            rows = rowvals(Et[d])
+            vals = nonzeros(Et[d])
+            fill!(fold[d], zero(F))
+            for j in j_lo:j_hi
+                w = kers[d](pos - j)                   # weight at the full-grid knot j
+                for p in nzrange(Et[d], j)
+                    fold[d][rows[p]] += w * vals[p]
+                end
+            end
+            lo = 1
+            while lo < n_int[d] && fold[d][lo] == zero(F)
+                lo += 1
+            end
+            hi = n_int[d]
+            while hi > lo && fold[d][hi] == zero(F)
+                hi -= 1
+            end
+            k_lo[d] = lo
+            k_hi[d] = hi
+        end
+        # the tensor product of the folded weights, in increasing unknown index
+        for ci in CartesianIndices(ntuple(d -> k_lo[d]:k_hi[d], D))
+            w = one(F)
+            for d in 1:D
+                w *= fold[d][ci[d]]
+            end
+            if w != zero(F)
+                push!(rowval, lin[ci]); push!(nzval, w)
+            end
+        end
+        colptr[i + 1] = length(rowval) + 1
+    end
+    return SparseMatrixCSC(prod(n_int), Np, colptr, rowval, nzval)
 end
 
 """Sparse collocation matrix over the full (ghost-extended) nonuniform grid: row i holds the

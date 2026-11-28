@@ -18,9 +18,11 @@
 #     P = sum over |alpha| = q of (q! / alpha!) G[alpha_1] x ... x G[alpha_D],
 #
 # with G[k] the Gram matrix of the k-th difference of one ghost-extended axis in its
-# interior unknowns (G[0]: of the extension alone). It is applied term by term along the
-# axes and never stored. Its inverse has no such form, because the G[k] of an axis do not
-# share their eigenvectors. The solver therefore works in two steps.
+# interior unknowns (G[0]: of the extension alone). It is never stored. The sum is q! times
+# the part of order q of a product of one polynomial per axis, sum over k of G[k] / k!, so
+# it is applied axis by axis, carrying the parts of order 0 to q. Its inverse has no such
+# form, because the G[k] of an axis do not share their eigenvectors. The solver therefore
+# works in two steps.
 #
 # 1. A surrogate penalty M that can be inverted: on each axis the modes V diagonalise G[q]
 #    and G[0] together, and M keeps of P only its diagonal in the tensor product of those
@@ -313,48 +315,91 @@ function _dual_project(sys, K_fac, r::Vector{F}) where {F}
     return g .- sys.tail * (sys.tail_qr \ (sys.A * g))
 end
 
-"""The true penalty applied to the grid vector `x`, term by term along the axes and over the
-threads; a new vector. `grams[d][k + 1]` is the Gram matrix of the k-th difference of axis
-`d`."""
-function _dual_true_penalty(x::Vector{F}, terms::Vector, grams::NTuple{D,Vector{Matrix{F}}},
-                            n_int::NTuple{D,Int}) where {F,D}
-    n = length(x)
-    ntasks = min(Threads.nthreads(), length(terms))
-    per_task = cld(length(terms), ntasks)
-    partial = zeros(F, n, ntasks)                          # one sum per task
-    Threads.@threads for t in 1:ntasks
-        X = Matrix{F}(undef, n, 1)
-        work = Matrix{F}(undef, n, 1)
-        for i in ((t - 1) * per_task + 1):min(t * per_task, length(terms))
-            alpha, coef = terms[i]
-            copyto!(X, x)
-            mats = ntuple(d -> grams[d][alpha[d] + 1], D)
-            Y = _dual_mul_axes!(X, work, mats, n_int)
-            for row in 1:n
-                partial[row, t] += coef * Y[row, 1]
-            end
+"""Add to the grid vector `dst` the grid vector `src` multiplied along grid axis `d` by
+`mat` from the right and scaled by `alpha`: entry `i` along the axis gains
+`alpha * sum(src[j] * mat[j, i] for j)`."""
+function _dual_accumulate_axis!(dst::Vector{F}, src::Vector{F}, mat::Matrix{F}, alpha::F,
+                                d::Int, n_int::NTuple{D,Int}) where {F,D}
+    left = 1                                        # entries per slice ahead of axis d
+    for k in 1:d-1
+        left *= n_int[k]
+    end
+    right = div(length(src), left * n_int[d])       # slices: the later axes
+    # the first axis: one product for all slices
+    if left == 1
+        mul!(reshape(dst, n_int[d], right), transpose(mat),
+             reshape(src, n_int[d], right), alpha, true)
+    else
+        S = reshape(src, left, n_int[d], right)
+        T = reshape(dst, left, n_int[d], right)
+        for r in 1:right
+            mul!(view(T, :, :, r), view(S, :, :, r), mat, alpha, true)
         end
     end
-    return vec(sum(partial; dims = 2))
+    return dst
 end
 
-"""Conjugate gradients on the true penalty over the grids that reproduce the data, started
-from the surrogate fit `x` and preconditioned by the surrogate penalty. Stops at the
-tolerance, at the iteration limit, or when the residual turns upwards, which is where
+"""One axis of the true penalty: for every order `j` in `orders`, `next[j + 1]` becomes the
+sum over `k` of `mats[k + 1] / k!` applied along axis `d` to `held[j - k + 1]`. `top` is the
+highest order that `held` carries. The orders are independent and run over the threads."""
+function _dual_advance_axis!(next::Vector{Vector{F}}, held::Vector{Vector{F}},
+                             mats::Vector{Matrix{F}}, d::Int, top::Int,
+                             orders::UnitRange{Int}, n_int::NTuple{D,Int}) where {F,D}
+    Threads.@threads for j in orders
+        fill!(next[j + 1], zero(F))
+        for k in max(0, j - top):j                  # order k on this axis, j - k before it
+            _dual_accumulate_axis!(next[j + 1], held[j - k + 1], mats[k + 1],
+                                   one(F) / F(factorial(k)), d, n_int)
+        end
+    end
+    return next
+end
+
+"""The true penalty of order `q` applied to the grid vector `x`; a new vector.
+`grams[d][k + 1]` is the Gram matrix of the k-th difference of axis `d`. The sum over the
+multi-indices of total order `q`, with the weights `q! / alpha!`, is `q!` times the part of
+order `q` of a product of one polynomial per axis, `sum(G[k] / k! for k)`, because the
+factors act on different axes and commute. It is therefore built axis by axis: `held[j + 1]`
+is the part of order `j` over the axes done, and the last axis needs order `q` alone. That
+takes `(D - 2) (q + 1) (q + 2) / 2 + 2 (q + 1)` multiplications along an axis, where a sum
+term by term takes `D` for every multi-index."""
+function _dual_true_penalty(x::Vector{F}, q::Int, grams::NTuple{D,Vector{Matrix{F}}},
+                            n_int::NTuple{D,Int}) where {F,D}
+    n = length(x)
+    held = [Vector{F}(undef, n) for j in 0:q]       # the parts of order 0:q
+    next = [Vector{F}(undef, n) for j in 0:q]       # the same with one more axis done
+    copyto!(held[1], x)                             # before the first axis: order 0 alone
+    top = 0
+    for d in 1:D
+        if d == D
+            orders = q:q                            # the last axis: only order q is needed
+        else
+            orders = 0:q
+        end
+        _dual_advance_axis!(next, held, grams[d], d, top, orders, n_int)
+        held, next = next, held
+        top = q
+    end
+    return held[q + 1] .* F(factorial(q))
+end
+
+"""Conjugate gradients on the true penalty of order `q` over the grids that reproduce the
+data, started from the surrogate fit `x` and preconditioned by the surrogate penalty. Stops
+at the tolerance, at the iteration limit, or when the residual turns upwards, which is where
 rounding takes over. Returns the iterate of the smallest residual, the iterations used and
 that residual, relative to the first. Where the penalty of `x` is rounding alone, as for
 data that are a polynomial the penalty does not see, there is nothing to iterate on: `x` is
 returned with a residual of zero."""
-function _dual_refine(sys, K_fac, x::Vector{F}, terms::Vector,
+function _dual_refine(sys, K_fac, x::Vector{F}, q::Int,
                       grams::NTuple{D,Vector{Matrix{F}}},
                       verbose::Bool) where {F,D}
-    r = _dual_true_penalty(x, terms, grams, sys.n_int)
+    r = _dual_true_penalty(x, q, grams, sys.n_int)
     x_best = copy(x)
     resid_best = one(F)
     iterations = 0
     # the rounding of r is bounded by the penalty of absolute values applied to |x|
     grams_abs = ntuple(d -> [abs.(G) for G in grams[d]], D)
-    rounding = eps(F) * maximum(_dual_true_penalty(abs.(x), terms, grams_abs, sys.n_int))
+    rounding = eps(F) * maximum(_dual_true_penalty(abs.(x), q, grams_abs, sys.n_int))
     if maximum(abs, r) <= _DUAL_ROUNDING * rounding
         return x_best, iterations, zero(F)
     end
@@ -366,7 +411,7 @@ function _dual_refine(sys, K_fac, x::Vector{F}, terms::Vector,
     end
     p = -g
     for it in 1:_DUAL_CG_ITERS
-        Pp = _dual_true_penalty(p, terms, grams, sys.n_int)
+        Pp = _dual_true_penalty(p, q, grams, sys.n_int)
         step = rg / dot(p, Pp)
         x .+= step .* p
         r .+= step .* Pp
@@ -432,7 +477,7 @@ function _scattered_dual(pts::AbstractMatrix{F}, f::Vector{F}, kernels::NTuple{D
     # in 1D the surrogate is the true penalty
     if D > 1
         grams = ntuple(d -> modes[d].G, D)
-        c, iterations, resid = _dual_refine(sys, K_fac, c, terms, grams, verbose)
+        c, iterations, resid = _dual_refine(sys, K_fac, c, q, grams, verbose)
         c = _dual_onto_data(sys, K_fac, c, f)             # back on the data to rounding
     end
     viol = maximum(abs, A * c .- f)

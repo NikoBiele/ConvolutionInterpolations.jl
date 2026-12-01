@@ -34,10 +34,12 @@
 #        (Z' A M⁺ A' Z) y = Z' f,    c1 = M⁺ A' Z y,
 #        c = c1 + T b,    b from A T b = f - A c1.
 #
-#    The dense system has one unknown per data point (less the tail). It is assembled in
-#    blocks of columns and factorized once. Nothing of size unknowns x points is stored: the
-#    memory is the dense system, 8 bytes times the square of the point count, plus work
-#    arrays bounded by _DUAL_WORK_BYTES.
+#    The dense system has one unknown per data point (less the tail). A M⁺ A' is assembled
+#    one data point at a time: the column of a point is a tensor product in the modes, so
+#    it is formed there directly, taken back to the grid and sampled at the points. The
+#    tail is then projected out of the finished matrix, which is factorized once, by
+#    Cholesky. Nothing of size unknowns x points is stored: the memory is the dense system,
+#    8 bytes times the square of the point count, plus two grid vectors per thread.
 #
 # 2. Conjugate gradients on P itself, over the grids that reproduce the data, preconditioned
 #    by M: every iteration applies P once and solves once more with the factorized dense
@@ -52,8 +54,6 @@
 #
 # The result reproduces the data to rounding and agrees with the sparse solvers.
 
-# memory of the grid-sized work arrays of the assembly, all tasks together
-const _DUAL_WORK_BYTES   = 2^30
 # largest ratio between two weights of the inverse surrogate penalty (2D and up)
 const _DUAL_WEIGHT_RATIO = 1e10
 const _DUAL_CG_ITERS     = 60     # most conjugate-gradient iterations on the true penalty
@@ -221,63 +221,105 @@ function _dual_inverse_penalty!(X::Matrix{F}, work::Matrix{F}, w::Vector{F},
     end
 end
 
-"""Columns `cols` of the dense system `Z' A M⁺ A' Z` into `K`, `block` columns at a time.
-`sys` holds the operators of `_scattered_dual`."""
-function _dual_assemble_columns!(K::Matrix{F}, cols::UnitRange{Int}, block::Int,
-                                 sys) where {F}
-    Np, n = size(sys.A)
-    X = Matrix{F}(undef, n, 0)
-    work = Matrix{F}(undef, n, 0)
-    j0 = first(cols)
-    while j0 <= last(cols)
-        J = j0:min(j0 + block - 1, last(cols))
-        if size(X, 2) != length(J)
-            X = Matrix{F}(undef, n, length(J))
-            work = Matrix{F}(undef, n, length(J))
+"""Mode coefficients of data point `i`, times the weights of the inverse surrogate penalty,
+into `y`: the tensor product over the axes of the columns `U[d][:, i]`, first axis fastest,
+scaled entry by entry by `w_inv`. `U[d]` holds the weights of every point along axis `d` in
+the modes of that axis (knots x points). The product is built in place, one axis at a
+time."""
+function _dual_mode_column!(y::AbstractVector{F}, U::Vector{Matrix{F}}, i::Int,
+                            w_inv::Vector{F}) where {F}
+    len = size(U[1], 1)
+    @inbounds for k in 1:len
+        y[k] = U[1][k, i]
+    end
+    for d in 2:length(U)
+        n_d = size(U[d], 1)
+        # the last block first, so that the first block still holds the product so far
+        @inbounds for k in n_d:-1:1
+            coef = U[d][k, i]
+            offset = (k - 1) * len
+            for m in 1:len
+                y[offset + m] = coef * y[m]
+            end
         end
-        E = zeros(F, Np, length(J))          # unit vectors that select the columns J of Z
-        for (k, j) in enumerate(J)
-            E[sys.n_tail + j, k] = one(F)
-        end
-        mul!(X, sys.At, sys.tail_qr.Q * E)   # A' Z on the grid, for these columns
-        Y = _dual_inverse_penalty!(X, work, sys.w_inv, sys.V, sys.Vt, sys.n_int)
-        # Z' A applied to the result
-        K[:, J] = view(sys.tail_qr.Q' * (sys.A * Y), sys.n_tail+1:Np, :)
-        j0 += block
+        len *= n_d
+    end
+    @inbounds for m in eachindex(w_inv)
+        y[m] *= w_inv[m]
+    end
+    return y
+end
+
+"""Columns `cols` of `A M⁺ A'` (points x points) into `K`, one data point at a time: the
+column of the point in the modes (`_dual_mode_column!`), back to the grid with `Vt`, and
+sampled at the points with `A`. The column of a single point is a tensor product in the
+modes, so it needs no multiplication along the axes to get there. One grid vector is in
+work at a time: blocks of several columns fall out of the cache and were slower in every
+case measured. `sys` holds the operators of `_scattered_dual`."""
+function _dual_assemble_points!(K::Matrix{F}, cols::UnitRange{Int}, sys) where {F}
+    n = size(sys.A, 2)
+    y = Matrix{F}(undef, n, 1)
+    work = Matrix{F}(undef, n, 1)
+    for i in cols
+        _dual_mode_column!(view(y, :, 1), sys.U, i, sys.w_inv)
+        on_grid = _dual_mul_axes!(y, work, sys.Vt, sys.n_int)
+        mul!(view(K, :, i:i), sys.A, on_grid)
     end
     return K
 end
 
-"""The factorized dense system `Z' A M⁺ A' Z` of the dual solver, assembled over the
-threads; `nothing` if it is singular."""
+"""The factorized dense system `Z' A M⁺ A' Z` of the dual solver: its Cholesky factor, or
+its LU where rounding denies the Cholesky a pivot; `nothing` if it is singular. `A M⁺ A'`
+is assembled over the threads for all data points. The tail is then projected out on both
+sides, which leaves the system in the trailing block of the matrix, and that block is
+factorized where it sits."""
 function _dual_factorize(sys, ::Type{F}) where {F}
-    Np, n = size(sys.A)
-    n_free = Np - sys.n_tail                 # unknowns of the dense system
-    K = Matrix{F}(undef, n_free, n_free)
-    ntasks = min(Threads.nthreads(), n_free)
-    block = max(1,
-                min(cld(n_free, ntasks), div(_DUAL_WORK_BYTES, 2 * sizeof(F) * n * ntasks)))
+    Np = size(sys.A, 1)
+    K = Matrix{F}(undef, Np, Np)
+    ntasks = min(Threads.nthreads(), Np)
     if ntasks == 1
-        _dual_assemble_columns!(K, 1:n_free, block, sys)
+        _dual_assemble_points!(K, 1:Np, sys)
     else
-        per_task = cld(n_free, ntasks)
+        per_task = cld(Np, ntasks)
         blas_threads = BLAS.get_num_threads()
         BLAS.set_num_threads(1)              # the tasks use the cores, not BLAS inside them
         try
             Threads.@threads for t in 1:ntasks
-                cols = ((t - 1) * per_task + 1):min(t * per_task, n_free)
-                _dual_assemble_columns!(K, cols, block, sys)
+                cols = ((t - 1) * per_task + 1):min(t * per_task, Np)
+                _dual_assemble_points!(K, cols, sys)
             end
         finally
             BLAS.set_num_threads(blas_threads)
         end
     end
+    # Z' K Z, for the data vectors Z orthogonal to the tail, is the trailing block of Q' K Q
+    lmul!(sys.tail_qr.Q', K)
+    rmul!(K, sys.tail_qr.Q)
+    free = sys.n_tail+1:Np                   # unknowns of the dense system
+    n_free = length(free)
+    S = view(K, free, free)
     for j in 1:n_free, i in 1:j-1            # symmetric up to rounding: make it exactly so
-        mean_ij = (K[i, j] + K[j, i]) / 2
-        K[i, j] = mean_ij
-        K[j, i] = mean_ij
+        mean_ij = (S[i, j] + S[j, i]) / 2
+        S[i, j] = mean_ij
+        S[j, i] = mean_ij
     end
-    K_fac = lu!(K; check = false)
+    # the system is symmetric positive definite where the fit is well posed, so Cholesky
+    # factorizes it, at less than the cost of the LU. It works in the upper triangle and on
+    # the diagonal and leaves the lower triangle as it was
+    diagonal = diag(S)
+    K_fac = cholesky!(Symmetric(S, :U); check = false)
+    if issuccess(K_fac)
+        return K_fac
+    end
+    # rounding denied a pivot: the block is restored from its lower triangle and the saved
+    # diagonal, and the LU factorizes it as before
+    for j in 1:n_free
+        for i in 1:j-1
+            S[i, j] = S[j, i]
+        end
+        S[j, j] = diagonal[j]
+    end
+    K_fac = lu!(S; check = false)
     if !issuccess(K_fac)
         return nothing
     end
@@ -461,11 +503,18 @@ function _scattered_dual(pts::AbstractMatrix{F}, f::Vector{F}, kernels::NTuple{D
     else
         ratio = _DUAL_WEIGHT_RATIO
     end
+    # the weights of every point along each axis, in the modes of that axis (knots x
+    # points): the column of a point in the dense system starts from their tensor product
+    U = Vector{Matrix{F}}(undef, D)
+    for d in 1:D
+        A_d = _scattered_axis_collocation(view(pts, d, :), kernels[d], axes[d])
+        U[d] = Matrix(modes[d].V' * A_d)
+    end
     sys = (A = A, At = At, tail = tail, n_tail = n_tail, tail_qr = qr(A * tail),
            V = ntuple(d -> modes[d].V, D),                # grid to modes, as a right factor
            # modes to grid, as a right factor
            Vt = ntuple(d -> Matrix(transpose(modes[d].V)), D),
-           w_inv = _dual_inverse_weights(w, ratio), n_int = n_int)
+           U = U, w_inv = _dual_inverse_weights(w, ratio), n_int = n_int)
     K_fac = _dual_factorize(sys, F)
     if K_fac === nothing
         return zeros(F, n), F(Inf)

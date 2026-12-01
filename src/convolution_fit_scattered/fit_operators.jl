@@ -266,6 +266,65 @@ function _scattered_interior_collocation(pts::AbstractMatrix{F},
     return SparseMatrixCSC(prod(n_int), Np, colptr, rowval, nzval)
 end
 
+"""Collocation of one axis of a uniform grid on its interior knots (knots x points, sparse):
+column `i` holds the weights of the coordinate `coords[i]` at the interior knots of `axis`,
+folded through the ghost rule `bc` of the two ends. Point by point, the collocation of the
+fit on the interior unknowns (`_scattered_interior_collocation`) is the tensor product of
+these columns over the axes."""
+function _scattered_axis_collocation(coords::AbstractVector{F}, kernel::Symbol,
+                                     axis::AbstractRange;
+                                     bc::Tuple{Symbol,Symbol} = (:poly, :poly)) where {F}
+    Np      = length(coords)
+    eqs     = get_equations_for_degree(kernel)
+    ng      = eqs - 1                                  # ghosts per side
+    n       = length(axis)
+    h       = F(step(axis))
+    n_full  = n + 2ng
+    x0_full = F(first(axis)) - ng * h
+
+    # the extension of the axis, transposed: column j lists the interior knots that the
+    # full-grid knot j is a combination of (itself, or the ghost rule's stencil)
+    Gl = _scattered_ghost_rule(bc[1], kernel)
+    Gr = _scattered_ghost_rule(bc[2], kernel)
+    E  = _scattered_extension((n_full,), (n,), (ng,), (Gl,), (Gr,), F)
+    Et = sparse(transpose(E))
+    rows = rowvals(Et)
+    vals = nonzeros(Et)
+    ker  = ConvolutionKernel(Val(kernel), Val(0))
+    fold = zeros(F, n)                       # one point's weights at the interior knots
+
+    colptr = Vector{Int}(undef, Np + 1)
+    colptr[1] = 1
+    rowval = Vector{Int}(undef, 0);  sizehint!(rowval, Np * 2eqs)
+    nzval  = Vector{F}(undef, 0);    sizehint!(nzval, Np * 2eqs)
+
+    for i in 1:Np
+        pos  = (coords[i] - x0_full) / h + 1                           # 1-based
+        base = floor(Int, pos)
+        j_lo = max(1, base - eqs + 1)
+        j_hi = min(n_full, base + eqs)
+        lo = n + 1                           # first and last knot that this point writes
+        hi = 0
+        for j in j_lo:j_hi
+            w = ker(pos - j)                           # weight at the full-grid knot j
+            for p in nzrange(Et, j)
+                fold[rows[p]] += w * vals[p]
+                lo = min(lo, rows[p])
+                hi = max(hi, rows[p])
+            end
+        end
+        # store the nonzero weights and clear what was written, for the next point
+        for k in lo:hi
+            if fold[k] != zero(F)
+                push!(rowval, k); push!(nzval, fold[k])
+            end
+            fold[k] = zero(F)
+        end
+        colptr[i + 1] = length(rowval) + 1
+    end
+    return SparseMatrixCSC(n, Np, colptr, rowval, nzval)
+end
+
 """Sparse collocation matrix over the full (ghost-extended) nonuniform grid: row i holds the
 tensor-product weights of data point i at the grid knots, from the per-axis bases of
 `_nu_axis` (`basis.eval(x)` gives the first column minus one and the weights of a point

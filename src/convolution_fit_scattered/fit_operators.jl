@@ -202,6 +202,8 @@ function _scattered_interior_collocation(pts::AbstractMatrix{F},
     fold = ntuple(d -> zeros(F, n_int[d]), D)    # one point's weights at the interior knots
     k_lo = zeros(Int, D)                         # first and last interior knot per axis
     k_hi = zeros(Int, D)                         # that carries a weight of the point
+    t_lo = ones(Int, D)                          # the knots of `fold` that the previous
+    t_hi = zeros(Int, D)                         # point wrote, per axis: none at the start
     lin  = LinearIndices(n_int)
 
     stencil_max = prod(d -> 2eqs[d], 1:D)
@@ -218,18 +220,31 @@ function _scattered_interior_collocation(pts::AbstractMatrix{F},
             j_hi = min(n_full[d], base + eqs[d])
             rows = rowvals(Et[d])
             vals = nonzeros(Et[d])
-            fill!(fold[d], zero(F))
+            # clear only what the previous point wrote, and track what this one writes:
+            # the cost of a point must not grow with the knot count of the axis
+            for k in t_lo[d]:t_hi[d]
+                fold[d][k] = zero(F)
+            end
+            lo = n_int[d] + 1
+            hi = 0
             for j in j_lo:j_hi
                 w = kers[d](pos - j)                   # weight at the full-grid knot j
                 for p in nzrange(Et[d], j)
                     fold[d][rows[p]] += w * vals[p]
+                    lo = min(lo, rows[p])
+                    hi = max(hi, rows[p])
                 end
             end
-            lo = 1
-            while lo < n_int[d] && fold[d][lo] == zero(F)
+            t_lo[d] = lo
+            t_hi[d] = hi
+            if lo > hi                                 # nothing written: one zero knot
+                lo = 1
+                hi = 1
+            end
+            # leave out the knots at the two ends whose weight is exactly zero
+            while lo < hi && fold[d][lo] == zero(F)
                 lo += 1
             end
-            hi = n_int[d]
             while hi > lo && fold[d][hi] == zero(F)
                 hi -= 1
             end
@@ -387,6 +402,69 @@ function _scattered_roughness_iso(n_full::NTuple{D,Int}, q::Int, ::Type{F}) wher
         w * reduce(kron, reverse(ops))
     end
     return reduce(vcat, blocks)
+end
+
+"""Differences of one uniform axis in its `n` interior unknowns, one per order in `orders`:
+the k-th difference of the ghost-extended axis as a sparse matrix that acts on the interior
+values (order 0: the extension alone). With `orders = 0:q`, entry `k + 1` is the k-th
+difference. `bc` is the ghost rule of the two ends."""
+function _scattered_axis_differences(kernel::Symbol, n::Int, orders::UnitRange{Int},
+                                     ::Type{F};
+                                     bc::Tuple{Symbol,Symbol} = (:poly, :poly)) where {F}
+    ng = get_equations_for_degree(kernel) - 1                   # ghosts per side
+    n_full = n + 2 * ng
+    Gl = _scattered_ghost_rule(bc[1], kernel)
+    Gr = _scattered_ghost_rule(bc[2], kernel)
+    E = _scattered_extension((n_full,), (n,), (ng,), (Gl,), (Gr,), F)
+    differences = Vector{SparseMatrixCSC{F,Int}}(undef, length(orders))
+    for (i, k) in enumerate(orders)
+        if k == 0
+            differences[i] = E
+        else
+            differences[i] = _difference_rows(n_full, k, F) * E
+        end
+    end
+    return differences
+end
+
+"""Gram matrices of one uniform axis: entry `k + 1` is `B' * B` for the k-th difference `B`
+of `_scattered_axis_differences`, a sparse symmetric matrix in the interior unknowns."""
+function _scattered_axis_grams(differences::Vector{SparseMatrixCSC{F,Int}}) where {F}
+    return [B' * B for B in differences]
+end
+
+"""Isotropic roughness penalty on the interior unknowns of a uniform grid: the matrix
+`(R * S)' * (R * S)` for the `R` of `_scattered_roughness_iso` and the `S` of
+`_scattered_extension`, without forming either. `grams[d][k + 1]` is the Gram matrix of the
+k-th difference of axis `d` (`_scattered_axis_grams`).
+
+The penalty is the sum over the multi-indices `alpha` of total order `q` of `q! / alpha!`
+times the tensor product of the `grams[d][alpha[d] + 1]`. That sum is `q!` times the part of
+order `q` of a product of one polynomial per axis, `sum(G[k] / k! for k)`, so it is built
+axis by axis: `held[j + 1]` is the part of order `j` over the axes done, on the grid of
+those axes, and the last axis needs order `q` alone. Column-major ordering, as in
+`_scattered_extension`: a later axis is the left factor of the tensor product."""
+function _scattered_penalty_iso(grams::NTuple{D,Vector{SparseMatrixCSC{F,Int}}},
+                                q::Int) where {F,D}
+    held = [grams[1][j + 1] / F(factorial(j)) for j in 0:q]
+    for d in 2:D
+        if d == D
+            orders = q:q                            # the last axis: only order q is needed
+        else
+            orders = 0:q
+        end
+        next = Vector{SparseMatrixCSC{F,Int}}(undef, q + 1)
+        for j in orders
+            # order k on this axis, order j - k over the axes before it
+            part = kron(grams[d][1], held[j + 1])
+            for k in 1:j
+                part += kron(grams[d][k + 1], held[j - k + 1]) / F(factorial(k))
+            end
+            next[j + 1] = part
+        end
+        held = next
+    end
+    return held[q + 1] * F(factorial(q))
 end
 
 """Full knot vectors of a nonuniform grid for the roughness operators: each axis normalised

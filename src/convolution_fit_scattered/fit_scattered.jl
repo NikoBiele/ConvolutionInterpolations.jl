@@ -428,14 +428,19 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
             throw(ArgumentError("solver = :dual solves in Float64; use :cholesky for $Fs " *
                                 "data."))
         c_int, viol = _scattered_dual(pts, f, kernels, axes, q_iso, verbose)
-    else
-        # sparse system on the interior unknowns (fit_exact.jl), with
+    elseif solver_used === :cholesky
+        # sparse normal equations on the interior unknowns (fit_exact.jl), with
         # the isotropic H^q seminorm: in 1D the axis-wise differences, from 2D up every
         # mixed difference of total order q as well, which the scattered data alone pin too
         # loosely
+        c_int, viol = _scattered_exact_cholesky(pts, f, kernels, axes, qv, Fs(W), iters,
+                                                Fs(tol), verbose)
+    else
+        # solver = :qr: the stacked least-squares system on the interior unknowns, with
+        # the same seminorm
         A_eff, R_eff = _scattered_operators(pts, kernels, axes, qv; isotropic = true)
         c_int, viol = _scattered_auglag(A_eff, f, R_eff, Fs(W), iters, Fs(tol), verbose,
-                                        Val(solver_used))
+                                        Val(:qr))
     end
 
     if viol > max(Fs(tol), sqrt(eps(Fs))) * max(one(Fs), maximum(abs, f))

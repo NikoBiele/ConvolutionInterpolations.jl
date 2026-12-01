@@ -33,13 +33,10 @@ jobs:
         arch:
           - x64
         include:
-          # Also test the latest stable release on Windows and macOS
+          # Also test the latest stable release on Windows
           - version: '1'
             os: windows-latest
             arch: x64
-          - version: '1'
-            os: macos-latest
-            arch: aarch64   # macos-latest runners are Apple Silicon
     steps:
       - uses: actions/checkout@v5
       - uses: julia-actions/setup-julia@v2

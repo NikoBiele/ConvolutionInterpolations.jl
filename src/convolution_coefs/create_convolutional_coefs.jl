@@ -123,13 +123,20 @@ bc = [(:poly, :poly), (:linear, :quadratic)]
 coefs = create_convolutional_coefs(vs, h, 5, bc, :b5)
 ```
 
-See also: `apply_boundary_conditions_for_dim!`, `boundary_coefs`.
+The keyword `periods` gives the period of every dimension in grid spacings. It is read only
+for a dimension whose boundary condition is `:periodic`, and defaults to the data width,
+`size(vs, d) - 1`: the data then cover exactly one period, the first value repeated as the
+last.
+
+See also: `apply_boundary_conditions_for_dim!`, `fill_ghost_points_periodic!`.
 """
-function create_convolutional_coefs(vs::AbstractArray{T,N}, h::NTuple{N,T}, 
+function create_convolutional_coefs(vs::AbstractArray{T,N}, h::NTuple{N,T},
                                     eqs::NTuple{N,Int},
-                                    kernel_bc::NTuple{N,Tuple{Symbol,Symbol}}, 
+                                    kernel_bc::NTuple{N,Tuple{Symbol,Symbol}},
                                     kernel_types::NTuple{N,Symbol},
-                                    ::Val{UG}) where {T,N,UG}
+                                    ::Val{UG};
+                                    periods::NTuple{N,Int}=ntuple(d -> size(vs, d) - 1, N)
+                                    ) where {T,N,UG}
     new_dims = ntuple(d -> size(vs, d) + 2*(eqs[d]-1), N)
     c = zeros(T, new_dims)
     inner_indices = ntuple(d -> (1+(eqs[d]-1)):(new_dims[d]-(eqs[d]-1)), N)
@@ -140,17 +147,19 @@ function create_convolutional_coefs(vs::AbstractArray{T,N}, h::NTuple{N,T},
     workspace = BoundaryWorkspace(T, Val(N), max_eqs, max_dim_size)
 
     for fixed_dim in 1:N
-        apply_boundary_conditions_for_dim!(c, vs, fixed_dim, h, eqs[fixed_dim], kernel_bc, 
+        apply_boundary_conditions_for_dim!(c, vs, fixed_dim, h, eqs[fixed_dim], kernel_bc,
                                            kernel_types[fixed_dim], workspace, size(vs),
-                                           Val(UG))
+                                           periods[fixed_dim], Val(UG))
     end
     return c
 end
 function create_convolutional_coefs(vs::AbstractArray{T,N}, h::NTuple{N,T}, eqs::Int,
                                     kernel_bc, kernel_type::Symbol,
-                                    ::Val{UG}) where {T,N,UG}
+                                    ::Val{UG};
+                                    periods::NTuple{N,Int}=ntuple(d -> size(vs, d) - 1, N)
+                                    ) where {T,N,UG}
     create_convolutional_coefs(vs, h, ntuple(_ -> eqs, N), kernel_bc,
-                               ntuple(_ -> kernel_type, N), Val(UG))
+                               ntuple(_ -> kernel_type, N), Val(UG); periods)
 end
 
 
@@ -290,6 +299,10 @@ Mean-centering uses the mean of that window rather than of the whole line.
 Ghost matrix rows sum to 1, so the choice of offset is mathematically
 irrelevant and affects only roundoff; a local mean also removes the local
 trend, which is marginally better conditioned.
+
+A periodic dimension (`:periodic` on both sides) reads none of this: its ghost
+points are copies of the data, `period` grid spacings apart (see
+`fill_ghost_points_periodic!`). `period` is not read for any other rule.
 """
 function apply_boundary_conditions_for_dim!(c::AbstractArray{T,N}, vs::AbstractArray,
                                             dim::Int, h::NTuple{N,T}, eqs::Int,
@@ -297,6 +310,7 @@ function apply_boundary_conditions_for_dim!(c::AbstractArray{T,N}, vs::AbstractA
                                             kernel_type::Symbol,
                                             workspace::BoundaryWorkspace{T,N},
                                             vs_size::NTuple{N,Int},
+                                            period::Int,
                                             ::Val{UG}) where {T,N,UG}
 
     if eqs == 1
@@ -304,6 +318,10 @@ function apply_boundary_conditions_for_dim!(c::AbstractArray{T,N}, vs::AbstractA
     end
 
     kernel_boundary_condition = kernel_bc[dim]
+    if kernel_boundary_condition == (:periodic, :periodic)
+        fill_ghost_points_periodic!(c, dim, eqs, size(vs, dim), period)
+        return
+    end
     left_indices, right_indices = get_boundary_indices(size(c), dim, eqs)
 
     ghost_matrix = UG ? nothing : get_polynomial_ghost_coeffs(:not_used, kernel_type)
@@ -535,6 +553,59 @@ end
         e += ep + es
     end
     return s + e
+end
+
+"""
+    fill_ghost_points_periodic!(c::AbstractArray{T,N}, dim::Int, eqs::Int, n_dim::Int,
+                                period::Int) where {T,N}
+
+Fill the ghost points of dimension `dim` on both sides with periodic boundary conditions:
+every ghost value is a copy of the data value a whole number of periods away.
+
+# Arguments
+- `c::AbstractArray{T,N}`: Coefficient array to modify; the data values along each line are
+  read from it
+- `dim::Int`: Dimension whose ghost points are filled
+- `eqs::Int`: Number of equations (determines number of ghost points per side: eqs-1)
+- `n_dim::Int`: Number of data values along `dim`
+- `period::Int`: The period along `dim` in grid spacings, from 1 to `n_dim - 1`
+
+# Details
+The data along `dim` repeat after `period` grid spacings. With `period = n_dim - 1` they
+cover exactly one period, the first value repeated as the last; a smaller `period` means the
+data cover more than one period, not necessarily a whole number of them.
+
+Each ghost point takes the nearest data value a whole number of periods inward: the ghost
+point `j` steps before the first data value takes the data value `mod(-j, period)` steps
+after it, and the ghost point `j` steps after the last data value takes the data value
+`mod(-j, period)` steps before it. When there are more ghost points than `period`, the copy
+moves inward by more than one period.
+
+The ghost values are copies, so nothing is rounded. Every line along `dim` is filled,
+including the lines in the ghost region of another dimension, as the other boundary rules
+do: edges and corners in N-D then hold the ghost values of the dimensions filled before.
+
+See also: `apply_boundary_conditions_for_dim!`, `fill_ghost_points_polynomial!`.
+"""
+function fill_ghost_points_periodic!(c::AbstractArray{T,N}, dim::Int, eqs::Int, n_dim::Int,
+                                     period::Int) where {T,N}
+    num_ghost = eqs - 1
+    # steps from the first data value to the last one
+    last_data = n_dim - 1
+    # one step along dim
+    unit = CartesianIndex(ntuple(d -> d == dim ? 1 : 0, Val(N)))
+    # the first data value of every line along dim
+    first_indices, _ = get_boundary_indices(size(c), dim, eqs)
+    @inbounds for idx in first_indices
+        for j in 1:num_ghost
+            # steps into the data, from either end, of the value ghost j copies
+            inward = mod(-j, period)
+            # left ghost j lies j steps before the first data value
+            c[idx - j * unit] = c[idx + inward * unit]
+            # right ghost j lies j steps after the last data value
+            c[idx + (last_data + j) * unit] = c[idx + (last_data - inward) * unit]
+        end
+    end
 end
 
 function fill_ghost_points_gaussian!(T, c, idx, c_offset_view, slice_view, y_mean, eqs,

@@ -113,10 +113,10 @@ function convolution_smooth(knots::NTuple{N,AbstractVector}, values::AbstractArr
                 coef_buf[k + eqs_d] = current[offset_in + (k-1)*strides_in[d] + 1]
             end
 
-            # apply BCs in-place
+            # apply BCs in-place (the period, n - 1, is not read: the rule is not periodic)
             apply_boundary_conditions_for_dim!(coef_buf, vs_1d, 1, (h_d,), eqs_d + 1,
                                                ((:detect,:detect),), :gauss,
-                                               workspace, (n,), Val(true))
+                                               workspace, (n,), n - 1, Val(true))
                                                
             # evaluate — kernel weights precomputed, just multiply-accumulate
             @inbounds for k in 1:n
@@ -252,6 +252,9 @@ function convolution_gaussian_itp(knots::NTuple{N,AbstractVector},
     integral_entries = ntuple(_ -> Matrix{T}(undef, 0, 0), N)
     integral_tails = Vector{Array{T,N}}[]
     nonuniform = ntuple(_ -> nothing, N)
+    # the period per axis in grid spacings: the Gaussian smoother is not periodic, so the
+    # data width
+    periods = ntuple(d -> domain_size[d] - 1, N)
 
     return ConvolutionInterpolation{T,N,0,typeof(coefs),typeof(knots_new),
                                     typeof(kernel_type),typeof(dimension),
@@ -261,6 +264,6 @@ function convolution_gaussian_itp(knots::NTuple{N,AbstractVector},
                                     typeof(domain_size),typeof(nonuniform)}(
         coefs, domain_size, knots_new, h, x0, kernel_type, dimension, Val{KS}(), eqs,
         bc, do_type, Val{false}(), anchor, integral_dimension,
-        integral_taylor, integral_entries, integral_tails, nonuniform,
+        integral_taylor, integral_entries, integral_tails, nonuniform, periods,
     )
 end

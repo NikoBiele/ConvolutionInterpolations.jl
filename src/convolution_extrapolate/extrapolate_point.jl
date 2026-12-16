@@ -89,8 +89,8 @@ This creates a constant extension beyond the boundaries.
         return itp(clamped_x)
         
     else # if etp.et == :throw
-        throw(DomainError(x, "the point lies outside the grid; set extrap = :line, :flat " *
-                             "or :natural to extrapolate."))
+        throw(DomainError(x, "the point lies outside the grid; set extrap = :line, " *
+                             ":flat, :natural or :periodic to extrapolate."))
     end
 end
 
@@ -162,25 +162,52 @@ end
 end
 
 """
-    _domain_bounds(itp, d) -> (lo, hi)
+    _wrap_periodic(x::T, lo::T, hi::T, period::T) where {T}
 
-Return the valid interpolation bounds for dimension `d`, accounting for ghost points: the
-first and last data knot. In eager mode these are found inside the extended knots, past the
-ghost knots; in lazy mode the knots carry no ghosts, so they are the ends of the knots.
+Move a coordinate outside `[lo, hi]` into it by a whole number of periods, the smallest that
+does: a point left of `lo` lands in the first period of the data, a point right of `hi` in
+the last one. A coordinate inside is returned unchanged. `period` is at most `hi - lo`.
 """
-@inline function _domain_bounds(itp::ConvolutionInterpolation{T,N,NI,TCoefs,
-                    Axs,KA,DT,K,EQ,KBC,DO,Val{false},DI,SZ,NU},
-                    d) where {T,N,NI,TCoefs,Axs,KA,DT,K,EQ,KBC,DO,DI,SZ,NU}
-    eqs_d = itp.eqs isa Tuple ? itp.eqs[d] : itp.eqs
-    return itp.knots[d][eqs_d], itp.knots[d][end-(eqs_d-1)]
+@inline function _wrap_periodic(x::T, lo::T, hi::T, period::T) where {T}
+    if x < lo
+        y = x + ceil((lo - x) / period) * period
+    elseif x > hi
+        y = x - ceil((x - hi) / period) * period
+    else
+        y = x
+    end
+    # rounding can leave the moved point a few eps outside
+    return clamp(y, lo, hi)
 end
 
-@inline function _domain_bounds(itp::ConvolutionInterpolation{T,N,NI,TCoefs,
-                    Axs,KA,DT,K,EQ,KBC,DO,Val{true},DI,SZ,NU},
-                    d) where {T,N,NI,TCoefs,Axs,KA,DT,K,EQ,KBC,DO,DI,SZ,NU}
-    k = itp.knots[d]
-    n_k = length(k)
-    n_d = size(itp.coefs, d)
-    ng = div(n_k - n_d, 2)
-    return k[1 + ng], k[end - ng]
+# Periodic extrapolation, 1D: the point is moved into the grid by whole periods and
+# evaluated there
+@inline function extrapolate_point(etp::ConvolutionExtrapolation{T,1,ITPT,Periodic},
+                                   x::Number) where {T<:AbstractFloat,ITPT}
+    return etp.itp(_wrap_periodic(T(x), etp.lo[1], etp.hi[1], etp.period[1]))
+end
+
+# Periodic extrapolation, N-D: every dimension is moved into the grid by its own period
+@inline function extrapolate_point(etp::ConvolutionExtrapolation{T,N,ITPT,Periodic},
+                                   x::NTuple{N,Number}) where {T<:AbstractFloat,N,ITPT}
+    wrapped = ntuple(d -> _wrap_periodic(T(x[d]), etp.lo[d], etp.hi[d], etp.period[d]),
+                     Val(N))
+    return etp.itp(wrapped...)
+end
+
+"""
+    _domain_bounds(itp, d) -> (lo, hi)
+
+Return the valid interpolation bounds for dimension `d`: the first and last data knot. The
+stored knots hold the same number of ghost knots on each side of the data, and that number
+depends on the grid and the mode: none in lazy mode and for `:a0`/`:a1` on a uniform grid,
+`eqs - 1` in eager mode on a uniform grid, `eqs` for a `b` kernel on a grid with a
+nonuniform axis, and one for the other kernels there. It is therefore counted, from the
+length of the knots and the number of data points, and not taken from `eqs`.
+"""
+@inline function _domain_bounds(itp::ConvolutionInterpolation, d)
+    knots = itp.knots[d]
+    # ghost knots on each side of the data
+    ghosts = div(length(knots) - itp.domain_size[d], 2)
+    return knots[1 + ghosts], knots[end - ghosts]
 end

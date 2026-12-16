@@ -203,3 +203,94 @@ end
                                                  support = :data)
     end
 end
+
+# the first `Np` Halton points of the disc of the given centre and radius; `skip` selects a
+# set that shares no point with the default one
+function support_disc(centre, radius, Np; skip = 0)
+    candidates = halton_points(2, 4 * Np; skip = skip)
+    pts = zeros(2, Np)
+    found = 0
+    for i in 1:size(candidates, 2)
+        offset = 2 .* candidates[:, i] .- 1        # a point of the square around the disc
+        if found < Np && sum(abs2, offset) <= 1
+            found += 1
+            pts[1, found] = centre[1] + radius * offset[1]
+            pts[2, found] = centre[2] + radius * offset[2]
+        end
+    end
+    found == Np || error("support_disc: found only $found of $Np points")
+    return pts
+end
+
+@testset "fit_scattered: support = :data on separate regions" begin
+
+    @testset "groups of unknowns" begin
+        println("    - Testing the groups of unknowns of a support in separate parts")
+        CI = ConvolutionInterpolations
+        # two data points, on the unknowns 1, 2 and 4, 5; unknown 3 is touched by neither
+        A = CI.sparse([1, 1, 2, 2], [1, 2, 4, 5], ones(4), 2, 5)
+        labels, groups = CI._support_groups(A, CI.spzeros(0, 5))
+        @test groups == 3
+        @test labels == [1, 1, 2, 3, 3]
+        # a roughness row on the unknowns 2, 3 and 4 joins them all
+        R = CI.sparse([1, 1, 1], [2, 3, 4], ones(3), 1, 5)
+        labels, groups = CI._support_groups(A, R)
+        @test groups == 1
+        @test labels == [1, 1, 1, 1, 1]
+    end
+
+    @testset "points that determine the polynomials" begin
+        println("    - Testing which points determine the polynomials of the roughness")
+        determine = ConvolutionInterpolations._points_determine_polynomials
+        # 2D, order 5: spread points do, points on a line do not, however many
+        spread = halton_points(2, 40)
+        @test determine(spread, collect(1:40), 5)
+        @test determine(spread, collect(11:30), 5)
+        t = range(0.0, 1.0, length = 30)
+        oblique = vcat((0.7 .+ 0.2 .* t)', (0.15 .+ 0.15 .* t)')
+        @test !determine(oblique, collect(1:30), 5)
+        level = vcat(collect(t)', fill(0.3, 1, 30))
+        @test !determine(level, collect(1:30), 5)
+        # 3D, order 5: spread points do, points on a plane do not
+        spread3 = halton_points(3, 60)
+        @test determine(spread3, collect(1:60), 5)
+        plane = vcat(spread[:, 1:40], (spread[1, 1:40] .+ spread[2, 1:40])')
+        @test !determine(plane, collect(1:40), 5)
+    end
+
+    @testset "two regions with enough points" begin
+        println("    - Testing a fit on two discs far apart")
+        pts = hcat(support_disc((0.25, 0.25), 0.15, 400),
+                   support_disc((0.75, 0.75), 0.15, 400; skip = 5000))
+        f = [support_bump(p) for p in eachcol(pts)]
+        knots, vals, viol = fit_scattered(pts, f; mode = :exact, support = :data)
+        itp = support_interpolant(knots, vals)
+        at_data = maximum(abs(itp(pts[:, i]...) - f[i]) for i in eachindex(f))
+        println("      misfit $(round(viol, sigdigits = 2)), interpolant at the data " *
+                "$(round(at_data, sigdigits = 2))")
+        @test viol < 1e-8
+        @test at_data < 1e-7
+        @test any(isnan, vals)
+    end
+
+    @testset "a region that does not determine its fit" begin
+        println("    - Testing the error for a region with too few or collinear points")
+        disc = support_disc((0.25, 0.25), 0.15, 400)
+        # ten points in a small disc far from the first: fewer than the 15 polynomials of
+        # total degree below 5 in 2D
+        few = hcat(disc, support_disc((0.8, 0.2), 0.03, 10; skip = 5000))
+        f_few = [support_bump(p) for p in eachcol(few)]
+        @test_throws ArgumentError fit_scattered(few, f_few; mode = :exact,
+                                                 support = :data)
+        @test_throws "it needs at least 15 points" fit_scattered(few, f_few; mode = :exact,
+                                                                 support = :data)
+        # thirty points on a line far from the disc: enough of them, but on a line
+        t = range(0.0, 1.0, length = 30)
+        collinear = hcat(disc, vcat((0.7 .+ 0.2 .* t)', (0.15 .+ 0.15 .* t)'))
+        f_line = [support_bump(p) for p in eachcol(collinear)]
+        @test_throws ArgumentError fit_scattered(collinear, f_line; mode = :exact,
+                                                 support = :data)
+        @test_throws "lie on a line" fit_scattered(collinear, f_line; mode = :exact,
+                                                   support = :data)
+    end
+end

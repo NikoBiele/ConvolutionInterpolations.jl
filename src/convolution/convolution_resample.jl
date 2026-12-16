@@ -27,7 +27,9 @@ With keywords, `knots_in` and `knots_out` are tuples in every dimension, so `(x,
   within the range of the kernel (see `convolution_interpolation`). Antiderivatives are not
   supported here; use `convolution_interpolation` with a negative `derivative`.
 - `bc=:detect`: the boundary condition, as in `convolution_interpolation` on a uniform grid:
-  `:detect`, `:poly`, `:linear` or `:quadratic`.
+  `:detect`, `:poly`, `:linear`, `:quadratic` or `:periodic`. With `:periodic` the data
+  cover exactly one period along that axis, the first value repeated as the last; there is
+  no `period` keyword here.
 
 # Axes with few points
 The high-order boundary values need a minimum number of points along an axis: with the
@@ -335,10 +337,10 @@ function convolution_resample_internal(knots_in::NTuple{N,AbstractVector},
                 coef_buf[k + eqs_d - 1] = current[offset_in + (k-1)*strides_in[d] + 1]
             end
 
-            # apply BCs in-place
+            # apply BCs in-place; a periodic axis repeats after the data width, n_in - 1
             apply_boundary_conditions_for_dim!(coef_buf, vs_1d, 1, (h_d,), eqs_d,
                                                (bcs[d],), kernels[d],
-                                               workspace, (n_in,), Val(false))
+                                               workspace, (n_in,), n_in - 1, Val(false))
 
             # evaluate at output knots into out_buf
             _resample_slice!(out_buf, coef_buf, knots_out[d], x_expanded_1, h_d, eqs_d,

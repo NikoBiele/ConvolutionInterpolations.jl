@@ -74,6 +74,8 @@ itp_n = convolution_interpolation(xn, sin.(2π .* xn))     # the nonuniform :b7 
 x_add = convolution_suggest(itp_n)                        # where the interpolant would benefit most from refinement
 itp_r = convolution_refine(itp_n, x_add, sin.(2π .* x_add))   # add knots there: only the weights near them are recomputed
 itp_e = convolution_interpolation(xs, sin.(xs); extrap = :line)   # linear extrapolation outside the grid
+xp = range(0, 2π, length = 65)                            # one period of periodic data, first value repeated as the last
+itp_p = convolution_interpolation(xp, sin.(xp); bc = :periodic, extrap = :periodic)   # periodic at the ends, and repeating outside the grid
 
 xl = range(0, 1, length = 400)                            # a large grid is built lazily by default:
 itp_3d = convolution_interpolation((xl, xl, xl), rand(400, 400, 400))   # ghost points computed on the fly at the boundaries

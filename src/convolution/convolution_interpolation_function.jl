@@ -26,12 +26,25 @@ handling.
   coefficients at every evaluation (O(data) per evaluation, no stored tails), which avoids
   the tail arrays for a few integrals of a large dataset. Only affects `derivative < 0`.
 - `extrap=:throw`: Behavior outside the grid domain.
-  Options: `:throw`, `:flat`, `:line` or `:natural` (uniform grids only).
+  Options: `:throw`, `:flat`, `:line`, `:natural` (uniform grids only) or `:periodic`. With
+  `:periodic` a point outside the grid is moved into it by a whole number of periods, in
+  every dimension (see `period`). The rule does not change the interpolant inside the grid:
+  combine it with `bc=:periodic` for a result that is smooth where the periods meet. Not
+  available for antiderivatives.
 - `bc=nothing`: Boundary condition for the ghost values at the domain edges. `nothing` lets
   the grid decide: `:detect` on a uniform grid (see below), and on a nonuniform grid
   `:kernel`, the kernel's own extrapolation, which is the only rule there. On uniform grids
-  the options are `:detect`, `:poly`, `:linear` and `:quadratic`; giving one on a nonuniform
-  grid is an error.
+  the options are `:detect`, `:poly`, `:linear`, `:quadratic` and `:periodic`; giving one on
+  a nonuniform grid is an error. With `:periodic` the ghost values are copies of the data
+  one period away (see `period`), so the kernel keeps its full accuracy up to the ends of
+  periodic data. It is given for both sides of a dimension, and can be combined with other
+  rules in other dimensions.
+- `period=nothing`: The period of periodic data, read by `bc=:periodic` and
+  `extrap=:periodic`: a length in the units of the knots, one for every dimension or a tuple
+  with a length or `nothing` per dimension. `nothing` means the width of the data: the data
+  cover exactly one period, the first value repeated as the last. A shorter period is for
+  data that cover more than one period, not necessarily a whole number of them. It must be
+  a whole number of grid spacings and at most the width of the data, on a uniform grid.
 - `derivative::Union{Int,NTuple{N,Int}}=0`: Derivative order to evaluate, one value for all
   dimensions or one per dimension, up to each kernel's limit on the grid of that axis (the
   kernel tables in the README): on a uniform grid 1 for the `a` kernels, 3 for `:b5` and 5
@@ -102,7 +115,8 @@ function convolution_interpolation(knots::Union{AbstractVector,NTuple{N,Abstract
         bc::Union{Nothing,Symbol,Tuple{Symbol,Symbol},
                   NTuple{N,Tuple{Symbol,Symbol}}}=nothing,
         derivative::Union{Int,NTuple{N,Int}}=0,
-        lazy::Union{Nothing,Bool}=nothing) where {T,N}
+        lazy::Union{Nothing,Bool}=nothing,
+        period::Union{Nothing,Real,Tuple}=nothing) where {T,N}
 
     # check and normalize inputs
     knots_tuple = knots isa AbstractVector ?
@@ -122,7 +136,7 @@ function convolution_interpolation(knots::Union{AbstractVector,NTuple{N,Abstract
     kernels_tuple = n3_to_a3_on_uniform(kernels_tuple, knots_tuple)
     derivatives_tuple = derivative isa NTuple{N,Int} ? derivative :
                     derivative isa Int ? ntuple(_ -> derivative, N) :
-                    derivative isa NTuple{1,Int} ? ntuple(_ -> derivative[1], N) : 
+                    derivative isa NTuple{1,Int} ? ntuple(_ -> derivative[1], N) :
                     throw(ArgumentError("Invalid derivative specification: $derivative."))
     is_integral = any(d -> derivatives_tuple[d] < 0, 1:N)
     is_nonuniform = is_nonuniform || any(d -> kernels_tuple[d] == :n3, 1:N)
@@ -143,7 +157,22 @@ function convolution_interpolation(knots::Union{AbstractVector,NTuple{N,Abstract
                             "extrapolation there (bc = :kernel). Leave bc at its default."))
     elseif !is_nonuniform && any(d -> :kernel in bcs_tuple[d], 1:N)
         throw(ArgumentError("bc = :kernel is the ghost rule of nonuniform grids; on a " *
-                            "uniform grid use :detect, :poly, :quadratic or :linear."))
+                            "uniform grid use :detect, :poly, :quadratic, :linear or " *
+                            ":periodic."))
+    end
+
+    # periodic extrapolation wraps every dimension by its period
+    is_periodic_extrap = extrap == :periodic || extrap == Periodic()
+    # a period needs something periodic to read it: the boundary condition of its dimension
+    # or the extrapolation
+    if !is_periodic_extrap
+        for d in 1:N
+            if _period_given(period, d) && bcs_tuple[d] != (:periodic, :periodic)
+                throw(ArgumentError("period is given for dimension $d, but nothing is " *
+                                    "periodic there. Set bc = :periodic for that " *
+                                    "dimension, or extrap = :periodic."))
+            end
+        end
     end
 
     # lazy by default when eager expansion would build a large coefficient array (uniform
@@ -157,13 +186,18 @@ function convolution_interpolation(knots::Union{AbstractVector,NTuple{N,Abstract
     if is_nonuniform && (extrap == :natural || extrap == Natural())
       throw(ArgumentError("Natural extrapolation (extrap = :natural) is not supported on " *
                           "nonuniform grids: it continues the uniform ghost polynomial " *
-                          "linearly beyond the data. Use :flat, :line or :throw."))
+                          "linearly beyond the data. Use :flat, :line, :periodic or " *
+                          ":throw."))
     elseif is_integral && is_nonuniform
       throw(ArgumentError("Antiderivatives (derivative < 0) are not supported on " *
                           "nonuniform grids."))
     elseif is_integral && lazy
       throw(ArgumentError("Antiderivatives (derivative < 0) are not supported in lazy " *
                           "mode."))
+    elseif is_integral && is_periodic_extrap
+      throw(ArgumentError("Antiderivatives (derivative < 0) are not supported with " *
+                          "extrap = :periodic: an antiderivative does not repeat. " *
+                          "Inside the grid it can still use bc = :periodic."))
     end
 
     # Check sufficiency per dimension (uniform grids: the polynomial ghost tables need
@@ -172,7 +206,7 @@ function convolution_interpolation(knots::Union{AbstractVector,NTuple{N,Abstract
         if !is_nonuniform && :poly in bcs_tuple[d] &&
            size(values, d) < minimum_polynomial_bc_points[kernels_tuple[d]]
             # replace :poly with :linear
-            bcs_tuple[d] == (:poly,:poly) ? (:linear,:linear) : 
+            bcs_tuple[d] == (:poly,:poly) ? (:linear,:linear) :
                     bcs_tuple[d][1] == :poly ? (:linear, bcs_tuple[d][2]) :
                                                (bcs_tuple[d][1], :linear)
         else
@@ -182,10 +216,22 @@ function convolution_interpolation(knots::Union{AbstractVector,NTuple{N,Abstract
 
     if extrap == :natural || extrap == Natural()
         return _build_natural(knots_tuple, values, kernels_tuple, fast,
-                              bcs_tuple, derivatives_tuple, lazy)
+                              bcs_tuple, derivatives_tuple, lazy, period)
     end
     return _build_interpolant(knots_tuple, values, kernels_tuple, bcs_tuple,
-                       derivatives_tuple, extrap, lazy, fast)
+                       derivatives_tuple, extrap, lazy, fast, period)
+end
+
+# Whether the `period` keyword names a period for dimension `d`: one length holds for every
+# dimension, a tuple entry for its own
+function _period_given(period, d::Int)
+    if period isa Real
+        return true
+    elseif period isa Tuple
+        return d <= length(period) && period[d] !== nothing
+    else
+        return false
+    end
 end
 
 function _build_interpolant(knots::NTuple{N,AbstractVector}, values::AbstractArray{T,N},
@@ -193,20 +239,22 @@ function _build_interpolant(knots::NTuple{N,AbstractVector}, values::AbstractArr
                     bc::NTuple{N,Tuple{Symbol,Symbol}},
                     derivative::NTuple{N,Int},
                     extrap::Union{Symbol,AbstractExtrapolation},
-                    lazy::Bool, fast::Bool) where {T,N}
+                    lazy::Bool, fast::Bool, period) where {T,N}
     itp = ConvolutionInterpolation(knots, values;
-                                  kernel, bc, derivative, lazy, fast)
+                                  kernel, bc, derivative, lazy, fast, period)
     return ConvolutionExtrapolation(itp, _extrap_type(extrap))
 end
 
-function _build_natural(knots::NTuple{N,AbstractVector}, values::AbstractArray{T,N}, 
+function _build_natural(knots::NTuple{N,AbstractVector}, values::AbstractArray{T,N},
                         kernel::NTuple{N,Symbol}, fast::Bool,
                         bc::NTuple{N,Tuple{Symbol,Symbol}},
                         derivative::NTuple{N,Int},
-                        lazy::Bool) where {T,N}
+                        lazy::Bool, period) where {T,N}
     # Natural extrapolation extends the data by its ghost values once (eager, with the
-    # requested bc), then interpolates the extended data with linear ghosts beyond them
-    itp = ConvolutionInterpolation(knots, values; kernel, bc, derivative, lazy=false, fast)
+    # requested bc and, for a periodic bc, its period), then interpolates the extended data
+    # with linear ghosts beyond them
+    itp = ConvolutionInterpolation(knots, values; kernel, bc, derivative, lazy=false, fast,
+                                   period)
     bc = ntuple(_ -> (:linear,:linear), N) # overwrites
     itp = ConvolutionInterpolation(itp.knots, itp.coefs; kernel, bc, derivative, lazy, fast)
     return ConvolutionExtrapolation(itp, Line())
@@ -239,8 +287,10 @@ function _extrap_type(s::Symbol)
         return Flat()
     elseif s == :natural
         return Natural()
+    elseif s == :periodic
+        return Periodic()
     else
         throw(ArgumentError("Unknown extrapolation type: $s, must be :throw, :line, " *
-                            ":flat or :natural."))
+                            ":flat, :natural or :periodic."))
     end
 end

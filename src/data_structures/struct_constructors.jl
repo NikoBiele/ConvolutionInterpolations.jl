@@ -192,8 +192,8 @@ DerivativeOrder(::Val{DO}) where DO = DerivativeOrder{DO}()
 """
     AbstractExtrapolation
 
-Supertype of the extrapolation rules `Throw`, `Flat`, `Line` and `Natural`, which decide
-what an interpolant returns outside its grid. Passed as `extrap` to
+Supertype of the extrapolation rules `Throw`, `Flat`, `Line`, `Natural` and `Periodic`,
+which decide what an interpolant returns outside its grid. Passed as `extrap` to
 `convolution_interpolation`, either as an instance (`Line()`) or as the matching symbol
 (`:line`).
 """
@@ -232,3 +232,15 @@ evaluated there as an ordinary interpolant. Smoothest of the rules, uniform grid
 the one that costs most in many dimensions. Symbol form `:natural`.
 """
 struct Natural <: AbstractExtrapolation end
+
+"""
+    Periodic()
+
+Periodic extrapolation: outside the grid, the interpolant repeats. A point is moved by a
+whole number of periods into the grid, in every dimension, and evaluated there. The period
+of a dimension is the `period` keyword of `convolution_interpolation`, by default the width
+of the data. The rule does not change the interpolant inside the grid: for a result that is
+smooth where the periods meet, combine it with `bc = :periodic`. Not available for
+antiderivatives. Symbol form `:periodic`.
+"""
+struct Periodic <: AbstractExtrapolation end

@@ -5,7 +5,7 @@ Evaluate the extrapolation object at the given coordinates.
 
 For points inside the interpolation domain, delegates directly to the underlying
 interpolation object. For points outside, applies the extrapolation boundary condition
-(`:throw`, `:flat`, `:line`, `:natural`).
+(`:throw`, `:flat`, `:line`, `:natural`, `:periodic`).
 
 Domain bounds are determined by `_domain_bounds`: the first and last data knot in every
 dimension, in eager and lazy mode alike.

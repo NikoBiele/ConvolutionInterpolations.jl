@@ -13,10 +13,15 @@ techniques.
 # Fields
 - `itp::ITPT`: The underlying interpolation object
 - `et::ET`: The extrapolation technique (boundary condition)
+- `lo::NTuple{N,T}`: First data knot of each dimension
+- `hi::NTuple{N,T}`: Last data knot of each dimension
+- `tol::NTuple{N,T}`: Tolerance per dimension within which a point counts as inside the grid
+- `period::NTuple{N,T}`: Period of each dimension as a length, the width of the data unless
+  a shorter period was given; read by periodic extrapolation only
 
 # Details
-This structure extends the functionality of convolution interpolation objects by defining 
-behavior for points outside the domain of the original data through various extrapolation 
+This structure extends the functionality of convolution interpolation objects by defining
+behavior for points outside the domain of the original data through various extrapolation
 techniques.
 
 When called as a function, the object automatically determines whether the requested point
@@ -33,4 +38,5 @@ struct ConvolutionExtrapolation{T,N,ITPT<:ConvolutionInterpolation,
     lo::NTuple{N,T}
     hi::NTuple{N,T}
     tol::NTuple{N,T}
+    period::NTuple{N,T}
 end

@@ -25,9 +25,18 @@ or all `:a1`; antiderivatives and lazy ghosts are not available there.
   - `b`-series: `:b5`, `:b7`, `:b9`, `:b11`, `:b13`
   - `:n3`: the cubic kernel of nonuniform grids (`:a3` on a uniform grid)
 - `bc=nothing`: Boundary condition for the ghost values at the domain edges: `:detect`,
-  `:poly`, `:linear` or `:quadratic`, as a Symbol, a `(left, right)` pair or one pair per
-  dimension. `nothing` means `:detect` on a uniform grid and `:kernel` on a nonuniform grid,
-  where the ghost values are the kernel's own extrapolation and `:kernel` is the only rule.
+  `:poly`, `:linear`, `:quadratic` or `:periodic`, as a Symbol, a `(left, right)` pair or
+  one pair per dimension. `nothing` means `:detect` on a uniform grid and `:kernel` on a
+  nonuniform grid, where the ghost values are the kernel's own extrapolation and `:kernel`
+  is the only rule. With `:periodic`, which is given for both sides of a dimension, the
+  ghost values are copies of the data one period away (see `period`).
+- `period=nothing`: The period of periodic data: a length in the units of the knots, one for
+  every dimension or a tuple with a length or `nothing` per dimension. `nothing` means the
+  width of the data: the data cover exactly one period, the first value repeated as the
+  last. A shorter period is for data that cover more than one period, not necessarily a
+  whole number of them; it must be a whole number of grid spacings and at most the width of
+  the data, on a uniform grid. The interpolant stores it in grid spacings, for the periodic
+  boundary condition and for periodic extrapolation by `ConvolutionExtrapolation`.
 - `derivative::Union{Int,NTuple{N,Int}}=0`: Derivative order to evaluate, one value for all
   dimensions or one per dimension, up to 1 for the `a` kernels, 3 for `:b5` and 5 for
   `:b7`–`:b13`: on a uniform grid derivative `k` of a `b` kernel converges at order `7 - k`,
@@ -67,7 +76,8 @@ function ConvolutionInterpolation(knots::Union{AbstractVector,NTuple{N,AbstractV
                                             NTuple{N,Tuple{Symbol,Symbol}}}=nothing,
                                   derivative::Union{Int,NTuple{N,Int}}=0,
                                   lazy::Union{Nothing,Bool}=nothing,
-                                  fast::Bool=true) where {T,N}
+                                  fast::Bool=true,
+                                  period::Union{Nothing,Real,Tuple}=nothing) where {T,N}
 
     # check and normalize inputs
     knots_tuple = knots isa AbstractVector ?
@@ -113,8 +123,21 @@ function ConvolutionInterpolation(knots::Union{AbstractVector,NTuple{N,AbstractV
                             "(bc = :kernel). Leave bc at its default."))
     elseif !is_nonuniform && any(d -> :kernel in bcs_tuple[d], 1:N)
         throw(ArgumentError("bc = :kernel is the ghost rule of nonuniform grids; on a " *
-                            "uniform grid use :detect, :poly, :quadratic or :linear."))
+                            "uniform grid use :detect, :poly, :quadratic, :linear or " *
+                            ":periodic."))
     end
+    # a periodic dimension is periodic at both ends
+    if any(d -> :periodic in bcs_tuple[d] && bcs_tuple[d] != (:periodic, :periodic), 1:N)
+        throw(ArgumentError("bc = :periodic must be given for both sides of a " *
+                            "dimension: the ghost values of each end are copies from " *
+                            "the other. Got bc = $bc."))
+    end
+
+    # the period per dimension in grid spacings (the data width when none is given). A grid
+    # with a nonuniform axis takes no period on any axis, so every axis counts as
+    # nonuniform there.
+    periods_tuple = _periods_in_spacings(period, knots_tuple,
+                                         ntuple(_ -> !is_nonuniform, N))
 
     if is_nonuniform
         all_b_kernels = all(k -> k in (:b5, :b7, :b9, :b11, :b13), kernels_tuple)
@@ -158,7 +181,7 @@ function ConvolutionInterpolation(knots::Union{AbstractVector,NTuple{N,AbstractV
     # antiderivatives; see `_default_lazy`)
     lazy = lazy === nothing ? _default_lazy(size(vs), kernels_tuple, derivatives_tuple) :
                               lazy
-    
+
     # lazy mode deliberately skips, so the two cannot be combined
     if lazy && any(d -> derivatives_tuple[d] < 0, 1:N)
         throw(ArgumentError("Antiderivatives (derivative < 0) are not supported in lazy " *
@@ -192,16 +215,86 @@ function ConvolutionInterpolation(knots::Union{AbstractVector,NTuple{N,AbstractV
 
     return _build_uniform_convolution(knots_tuple, vs, bcs_tuple,
                                       Val(kernels_tuple), Val(lazy),
-                                      Val(derivatives_tuple), Val(fast))
+                                      Val(derivatives_tuple), Val(fast);
+                                      periods = periods_tuple)
 end
 
+"""
+    _periods_in_spacings(period, knots::NTuple{N,AbstractVector},
+                         uniform_dims::NTuple{N,Bool}) where {N}
+
+The `period` keyword as a whole number of grid spacings per dimension, checked.
+
+`period` is `nothing` (every dimension repeats after its data width), one length for every
+dimension, or a tuple with a length or `nothing` per dimension. A length is in the units of
+the knots. It must be positive, a whole number of grid spacings to within the rounding of
+the knots (the tolerance of `is_uniform_grid`) and at most the data width; a nonuniform
+dimension accepts only `nothing`. Throws an `ArgumentError` otherwise.
+"""
+function _periods_in_spacings(period, knots::NTuple{N,AbstractVector},
+                              uniform_dims::NTuple{N,Bool}) where {N}
+    if period === nothing || period isa Real
+        lengths = ntuple(_ -> period, N)
+    elseif period isa Tuple && length(period) == N &&
+           all(p -> p === nothing || p isa Real, period)
+        lengths = period
+    else
+        throw(ArgumentError("Invalid period specification: $period. Give one length, " *
+                            "or a tuple with a length or `nothing` per dimension."))
+    end
+    return ntuple(d -> _period_in_spacings(lengths[d], knots[d], uniform_dims[d], d), N)
+end
+
+# One dimension of `_periods_in_spacings`: the period `len` of dimension `d`, whose knots
+# are `knots`, as a whole number of grid spacings
+function _period_in_spacings(len, knots::AbstractVector, uniform::Bool, d::Int)
+    # the data width in grid spacings: the period when none is given
+    width_spacings = length(knots) - 1
+    if len === nothing
+        return width_spacings
+    end
+    if !uniform
+        throw(ArgumentError("period = $len is not supported on a nonuniform grid " *
+                            "(dimension $d): a period is a whole number of grid " *
+                            "spacings. Leave it at `nothing`, the data width."))
+    end
+    F = typeof(float(first(knots)))           # floating-point type of the knots
+    lo = F(first(knots))
+    hi = F(last(knots))
+    p = F(len)
+    if !(isfinite(p) && p > 0)
+        throw(ArgumentError("period must be a positive length (dimension $d). Got " *
+                            "period = $len."))
+    end
+    # largest difference the rounding of the knots and of the period explains, as in
+    # `is_uniform_grid`
+    tol = 16 * eps(F) * max(abs(lo), abs(hi), p)
+    h = (hi - lo) / width_spacings            # grid spacing
+    m = round(Int, p / h)                     # the period in grid spacings
+    if p > (hi - lo) + tol || m > width_spacings
+        throw(ArgumentError("period = $len is longer than the data (dimension $d), " *
+                            "which span $(hi - lo). The data must cover at least one " *
+                            "period."))
+    end
+    if m < 1 || abs(p - m * h) > tol
+        throw(ArgumentError("period = $len is not a whole number of grid spacings " *
+                            "(dimension $d): the spacing is $h, so period / spacing = " *
+                            "$(p / h)."))
+    end
+    return m
+end
+
+# Interpolant on a grid whose axes are all uniform. `periods` is the period per axis in grid
+# spacings (the data width by default): the periodic boundary rule copies its ghost values
+# that far, and the interpolant stores it for lazy ghosts and periodic extrapolation.
 function _build_uniform_convolution(knots::NTuple{N,AbstractVector},
                                     vs::AbstractArray{T,N},
                                     bc::BCT,
                                     ::Val{KS},
                                     ::Val{LZ},
                                     ::Val{DV},
-                                    ::Val{FAST}=Val(true)
+                                    ::Val{FAST}=Val(true);
+                                    periods::NTuple{N,Int}=ntuple(d -> size(vs, d) - 1, N)
                                     ) where {T,N,BCT<:Tuple,KS,LZ,DV,FAST}
 
     kernel = KS
@@ -211,12 +304,12 @@ function _build_uniform_convolution(knots::NTuple{N,AbstractVector},
     n_integral = _count_integrals(Val{DV}())
 
     h = ntuple(d -> (last(knots[d]) - first(knots[d]))/(length(knots[d]) - 1), N)
-    
+
     all_kernels_low_order = all(d -> kernel[d] == :a0 || kernel[d] == :a1, 1:N)
     coefs, knots_new = if LZ || all_kernels_low_order
         _build_lazy_coefs(knots, vs)
     else
-        _build_eager_coefs(knots, vs, eqs, bc, kernel, h, Val(false))
+        _build_eager_coefs(knots, vs, eqs, bc, kernel, h, Val(false); periods)
     end
     x0 = ntuple(d -> T(first(knots_new[d])), N)
 
@@ -270,7 +363,7 @@ function _build_uniform_convolution(knots::NTuple{N,AbstractVector},
                                     typeof(domain_size),typeof(nonuniform)}(
         coefs, domain_size, knots_new, h, x0, kernel_type, dimension, kernels, eqs,
         bc, do_type, Val{LZ}(), anchor, integral_dimension,
-        integral_taylor, integral_entries, integral_tails, nonuniform,
+        integral_taylor, integral_entries, integral_tails, nonuniform, periods,
     )
 end
 
@@ -336,6 +429,8 @@ function _build_nonuniform_convolution(knots::NTuple{N,AbstractVector},
     integral_taylor = ntuple(_ -> Matrix{T}(undef, 0, 0), N)
     integral_entries = ntuple(_ -> Matrix{T}(undef, 0, 0), N)
     integral_tails = Vector{Array{T,N}}[]
+    # the period per axis in grid spacings: on a nonuniform grid always the data width
+    periods = ntuple(d -> domain_size[d] - 1, N)
 
     return ConvolutionInterpolation{T,N,0,typeof(coefs),typeof(knots_new),
                                     typeof(kernel_type),typeof(dimension),
@@ -345,7 +440,7 @@ function _build_nonuniform_convolution(knots::NTuple{N,AbstractVector},
                                     typeof(domain_size),typeof(nonuniform)}(
         coefs, domain_size, knots_new, h, x0, kernel_type, dimension, kernels, eqs,
         bc, do_type, Val(false), anchor, integral_dimension,
-        integral_taylor, integral_entries, integral_tails, nonuniform,
+        integral_taylor, integral_entries, integral_tails, nonuniform, periods,
     )
 end
 
@@ -370,11 +465,14 @@ function _build_lazy_coefs(knots::NTuple{N,AbstractVector},
 end
 
 # Eager ghosts: the knots extended by eqs − 1 per side and the coefficients with the ghost
-# values of the boundary rule `bc` (see `create_convolutional_coefs`)
+# values of the boundary rule `bc` (see `create_convolutional_coefs`). `periods` is the
+# period per axis in grid spacings, read on the axes whose rule is :periodic.
 function _build_eager_coefs(knots::NTuple{N,AbstractVector}, vs::AbstractArray{T,N},
-                            eqs, bc, kernel, h, ::Val{UG}) where {T,N,UG}
+                            eqs, bc, kernel, h, ::Val{UG};
+                            periods::NTuple{N,Int}=ntuple(d -> size(vs, d) - 1, N)
+                            ) where {T,N,UG}
     knots_new = expand_knots(knots, ntuple(d -> eqs[d]-1, N))
-    coefs = create_convolutional_coefs(vs, h, eqs, bc, kernel, Val(UG))
+    coefs = create_convolutional_coefs(vs, h, eqs, bc, kernel, Val(UG); periods)
     return coefs, knots_new
 end
 

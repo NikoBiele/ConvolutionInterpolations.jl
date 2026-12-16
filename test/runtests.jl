@@ -44,5 +44,6 @@ include("test_helpers.jl")
     include("test_fit_scattered_a1.jl")
     include("test_fit_scattered_support.jl")
     include("test_roughness_isotropic.jl")
+    include("test_periodic.jl")
     include("test_show.jl")
 end

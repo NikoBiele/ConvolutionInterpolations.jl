@@ -179,10 +179,15 @@ Two modes:
   knots. The interpolant of the fitted grid is then `NaN` away from the data
   and finite at and around every data point, derivatives included;
   antiderivatives (`derivative < 0`) are not available. A gap inside the data
-  that is wider than the margin is left out as well. `:data` is solved by
-  `:cholesky` in every dimension, so with `solver = :auto` it takes the place
-  of `:dual` from 3D. If the kept knots are the whole grid, the fit is that of
-  `:box`.
+  that is wider than the margin is left out as well. Data in separate regions
+  are fitted region by region, each from its own points, so every region must
+  determine its own fit: it needs at least as many points as there are
+  polynomials of total degree below `q` (with `q = 5`: 15 in 2D, 35 in 3D),
+  and they must not all lie on a line or a plane. A region that does not is
+  an `ArgumentError` that says where it is; a larger `margin` joins it to its
+  neighbours. `:data` is solved by `:cholesky` in every dimension, so with
+  `solver = :auto` it takes the place of `:dual` from 3D. If the kept knots
+  are the whole grid, the fit is that of `:box`.
 - `margin::Real=1.5` (`support = :data` only): how far from a data point a knot
   is still kept, in local spacings of the data: the spacing of a uniform set
   of points with the density found around the point. A kernel that reaches

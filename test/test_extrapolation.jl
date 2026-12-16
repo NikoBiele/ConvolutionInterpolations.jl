@@ -219,3 +219,50 @@ end
             [-0.8, -0.4, 4.4, 4.8]  atol=tolerance
     end
 end
+
+### where the rules start: the ends of the data, on uniform and nonuniform grids
+@testset "extrapolation starts at the ends of the data" begin
+    println("    - extrapolation bounds on uniform and nonuniform grids...")
+    n = 41
+    uniform = range(0.0, 1.0, length = n)
+    # nonuniform knots on [0, 1]: uniform spacing with every interior knot moved by up to
+    # 15 % of it, the same on every Julia version
+    nonuniform = [(j - 1) / (n - 1) for j in 1:n]
+    for j in 2:n-1
+        nonuniform[j] += 0.3 / (n - 1) * (vdc(j, 2) - 0.5)
+    end
+    # a quarter of a grid spacing: a point this far outside the data is outside the grid
+    out = 0.25 / (n - 1)
+    cases = ((uniform, :a1), (uniform, :a3), (uniform, :b5), (uniform, :b7),
+             (nonuniform, :a0), (nonuniform, :a1), (nonuniform, :n3), (nonuniform, :b5),
+             (nonuniform, :b7))
+    for (grid, kernel) in cases
+        # linear data, which every kernel but :a0 reproduces
+        data = [2 * t + 1 for t in grid]
+        lo = first(grid)
+        hi = last(grid)
+
+        # the bounds are the first and the last data knot, and the data are met there
+        thrower = convolution_interpolation(grid, data; kernel = kernel)
+        @test isapprox(thrower.lo[1], lo; atol = 1e-12)
+        @test isapprox(thrower.hi[1], hi; atol = 1e-12)
+        @test isapprox(thrower(lo), 1.0; atol = 1e-10)
+        @test isapprox(thrower(hi), 3.0; atol = 1e-10)
+        # no extrapolation: a point just outside the data is an error, on both sides
+        @test_throws DomainError thrower(lo - out)
+        @test_throws DomainError thrower(hi + out)
+
+        # constant extrapolation takes the value of the end of the data
+        flat = convolution_interpolation(grid, data; kernel = kernel, extrap = :flat)
+        @test isapprox(flat(lo - out), 1.0; atol = 1e-10)
+        @test isapprox(flat(hi + out), 3.0; atol = 1e-10)
+
+        # linear extrapolation continues the data from the end of the data (not for :a0,
+        # whose interpolant is flat next to a knot)
+        if kernel != :a0
+            line = convolution_interpolation(grid, data; kernel = kernel, extrap = :line)
+            @test isapprox(line(lo - out), 2 * (lo - out) + 1; atol = 1e-6)
+            @test isapprox(line(hi + out), 2 * (hi + out) + 1; atol = 1e-6)
+        end
+    end
+end

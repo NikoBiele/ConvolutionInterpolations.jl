@@ -73,6 +73,12 @@ including the per-line :detect decision (`_lazy_detect`) and the linear rule on 
 Only the lines the stencil needs are filled: in the pass of axis d, the lower axes range
 over the stencil, the higher axes over the patch inside the domain.
 
+A periodic axis has no ghost pass. Its ghost values are copies of the data a whole number of
+periods away (see `fill_ghost_points_periodic!`), so the patch takes them with the data:
+along such an axis every position of the patch is read from the data, at the index
+`_periodic_index` gives. The other axes then form their ghosts from these values on the
+lines outside the domain too, as eager does.
+
 Returns `(buf, lo, stride)`: the patch, stored column-major in `buf`, holds data index I at
 position 1 + Σ_d (I[d] − lo[d])·stride[d]. The patch is a scratch vector in task-local
 storage, one per task and element type, grown on first use: tasks never share it, so a lazy
@@ -86,11 +92,15 @@ function _lazy_fill_patch(itp::ConvolutionInterpolation{T,N},
     ksym = _kernel_sym(itp.kernel_sym)                    # kernel per axis
     s_lo = ntuple(d -> pos[d] - eqs[d] + 1, Val(N))       # first stencil index per axis
     s_hi = ntuple(d -> pos[d] + eqs[d], Val(N))           # last stencil index per axis
+    # periodic axes: their ghost values are data values, read with the data below
+    periodic = ntuple(d -> itp.bc[d] == (:periodic, :periodic), Val(N))
     # eager's ghost rule of both boundaries of every axis (a side the stencil doesn't reach
-    # is never used)
-    rule_left  = ntuple(d -> _lazy_side_rule(itp.bc[d][1], _poly_ghost_matrix(Val(ksym[d])),
+    # is never used, nor is the rule of a periodic axis, which reads no interior values)
+    rule_left  = ntuple(d -> _lazy_axis_rule(itp.bc[d][1], periodic[d],
+                                             _poly_ghost_matrix(Val(ksym[d])),
                                              n[d], eqs[d]), Val(N))
-    rule_right = ntuple(d -> _lazy_side_rule(itp.bc[d][2], _poly_ghost_matrix(Val(ksym[d])),
+    rule_right = ntuple(d -> _lazy_axis_rule(itp.bc[d][2], periodic[d],
+                                             _poly_ghost_matrix(Val(ksym[d])),
                                              n[d], eqs[d]), Val(N))
 
     # patch box per axis: the stencil, widened to the interior values the ghost rules read
@@ -107,14 +117,18 @@ function _lazy_fill_patch(itp::ConvolutionInterpolation{T,N},
     # patch position of data index I
     lin(I) = 1 + sum(ntuple(d -> (I[d] - lo[d]) * stride[d], Val(N)))
 
-    # data values: every position of the patch box inside the domain
-    @inbounds for I in CartesianIndices(ntuple(d -> max(lo[d], 1):min(hi[d], n[d]), Val(N)))
-        buf[lin(Tuple(I))] = itp.coefs[I]
+    # data values: every position of the patch box inside the domain, and along a periodic
+    # axis every position of the patch box, read one or more periods inward
+    inside = ntuple(d -> _lazy_data_range(periodic[d], lo[d], hi[d], n[d]), Val(N))
+    @inbounds for I in CartesianIndices(inside)
+        source = ntuple(d -> _periodic_index(I[d], n[d], itp.period[d]), Val(N))
+        buf[lin(Tuple(I))] = itp.coefs[source...]
     end
 
     # ghosts, axis by axis as in eager: pass d fills the stencil positions outside the
     # domain along d
     for d in 1:N, side in 1:2
+        periodic[d] && continue                           # no ghosts left to form on axis d
         left = side == 1                                  # left or right boundary of axis d
         # the stencil doesn't reach this side
         (left ? s_lo[d] < 1 : s_hi[d] > n[d]) || continue
@@ -124,10 +138,9 @@ function _lazy_fill_patch(itp::ConvolutionInterpolation{T,N},
         ghosts = left ? (s_lo[d]:0) : ((n[d] + 1):s_hi[d])
         sd = stride[d]                                    # patch step along d
         # lines along d: lower axes over the stencil, higher axes over the patch inside the
-        # domain
+        # domain (all of the patch along a periodic axis)
         lines = CartesianIndices(ntuple(e -> e < d ? (s_lo[e]:s_hi[e]) :
-                                             e == d ? (lo[e]:lo[e]) :
-                                             (max(lo[e], 1):min(hi[e], n[e])), Val(N)))
+                                             e == d ? (lo[e]:lo[e]) : inside[e], Val(N)))
         for J in lines
             # patch position of the line at lo[d]
             base = lin(Tuple(J))
@@ -149,6 +162,43 @@ function _lazy_fill_patch(itp::ConvolutionInterpolation{T,N},
         end
     end
     return buf, lo, stride
+end
+
+# Eager's ghost rule for one side of one axis, as `_lazy_side_rule` returns it. A periodic
+# axis has no rule to apply: the entry only keeps the tuple of rules concretely typed, and
+# its reach of zero leaves the patch at the stencil.
+function _lazy_axis_rule(bc::Symbol, periodic::Bool, poly::Matrix{Int}, n::Int, eqs::Int)
+    if periodic
+        return LINEAR_GHOST_MATRIX, false, 0
+    end
+    return _lazy_side_rule(bc, poly, n, eqs)
+end
+
+# The positions along one axis of the patch that are read from the data: those inside the
+# domain, and on a periodic axis all of them
+function _lazy_data_range(periodic::Bool, lo::Int, hi::Int, n::Int)
+    if periodic
+        return lo:hi
+    end
+    return max(lo, 1):min(hi, n)
+end
+
+"""
+    _periodic_index(i::Int, n::Int, period::Int)
+
+The data index, from 1 to `n`, that holds the value of position `i` on an axis that repeats
+after `period` grid spacings: `i` itself inside the data, and otherwise the nearest index a
+whole number of periods inward, the same value `fill_ghost_points_periodic!` copies into
+the ghost point at `i`.
+"""
+@inline function _periodic_index(i::Int, n::Int, period::Int)
+    if i < 1
+        return i + period * cld(1 - i, period)
+    elseif i > n
+        return i - period * cld(i - n, period)
+    else
+        return i
+    end
 end
 
 # Σ over the stencil of the patch values times Π_d w[d][k_d], contracted one axis at a time

@@ -28,6 +28,6 @@ export
     ConvolutionExtrapolation,
 
     # Extrapolation methods
-    Throw, Line, Flat, Natural
+    Throw, Line, Flat, Natural, Periodic
 
 end

@@ -203,6 +203,174 @@ function _support_rows(RS::SparseMatrixCSC, keep::AbstractVector{Bool})
     return inside
 end
 
+# smallest pivot, relative to the largest, at which the points of a group still count as
+# determining the polynomials of the roughness measure: loose, so that only points that
+# truly lie on a line or a plane fail
+const _SUPPORT_RANK_TOL = 1e-10
+
+"""Root of the group of unknown `j` in the forest `parent`, in which every unknown points
+towards the root of its group. The unknowns passed on the way are pointed at the root."""
+function _group_root!(parent::Vector{Int}, j::Int)
+    root = j
+    while parent[root] != root
+        root = parent[root]
+    end
+    while parent[j] != root
+        next = parent[j]
+        parent[j] = root
+        j = next
+    end
+    return root
+end
+
+"""Join the groups of all unknowns (columns) that share a row of `M`, in the forest
+`parent`."""
+function _join_columns!(parent::Vector{Int}, M::SparseMatrixCSC)
+    first_column = zeros(Int, size(M, 1))      # the first unknown met in every row
+    rows = rowvals(M)
+    for j in 1:size(M, 2)
+        for p in nzrange(M, j)
+            r = rows[p]
+            if first_column[r] == 0
+                first_column[r] = j
+            else
+                a = _group_root!(parent, j)
+                b = _group_root!(parent, first_column[r])
+                if a != b
+                    parent[max(a, b)] = min(a, b)
+                end
+            end
+        end
+    end
+    return parent
+end
+
+"""
+    _support_groups(A, R)
+
+Groups of the unknowns of a fit with collocation `A` and roughness operator `R` (one column
+per unknown): two unknowns are in the same group if a data point (a row of `A`) or a
+roughness row (a row of `R`) touches both. The groups are the independent blocks of the
+system: data in separate regions give one group per region. Returns the group number of
+every unknown and the number of groups.
+"""
+function _support_groups(A::SparseMatrixCSC, R::SparseMatrixCSC)
+    n = size(A, 2)
+    parent = collect(1:n)
+    _join_columns!(parent, A)
+    _join_columns!(parent, R)
+    labels = zeros(Int, n)
+    groups = 0
+    for j in 1:n
+        root = _group_root!(parent, j)
+        if labels[root] == 0
+            groups += 1
+            labels[root] = groups
+        end
+        labels[j] = labels[root]
+    end
+    return labels, groups
+end
+
+"""
+    _points_determine_polynomials(pts, members, q)
+
+Whether the data points `members` (columns of `pts`) determine every polynomial of total
+degree below `q`: the monomials, evaluated at the points in coordinates scaled to their
+bounding box, have full rank. There must be at least as many points as monomials. Points
+on a line in 2D, or on a plane or a line in 3D, do not, however many they are.
+"""
+function _points_determine_polynomials(pts::AbstractMatrix, members::Vector{Int}, q::Int)
+    D = size(pts, 1)
+    lo = [minimum(Float64(pts[d, p]) for p in members) for d in 1:D]
+    hi = [maximum(Float64(pts[d, p]) for p in members) for d in 1:D]
+    if any(d -> hi[d] <= lo[d], 1:D)
+        return false                           # all points share a coordinate
+    end
+    # exponents of the monomials of total degree below q
+    exponents = [Tuple(alpha) for alpha in CartesianIndices(ntuple(_ -> 0:(q - 1), D))
+                 if sum(Tuple(alpha)) < q]
+    V = Matrix{Float64}(undef, length(members), length(exponents))
+    for (i, p) in enumerate(members)
+        for (k, alpha) in enumerate(exponents)
+            value = 1.0
+            for d in 1:D
+                # the coordinate, from -1 to 1 over the bounding box of the points
+                t = (2 * Float64(pts[d, p]) - lo[d] - hi[d]) / (hi[d] - lo[d])
+                value *= t^alpha[d]
+            end
+            V[i, k] = value
+        end
+    end
+    pivots = abs.(diag(qr(V, ColumnNorm()).R))
+    return minimum(pivots) > _SUPPORT_RANK_TOL * maximum(pivots)
+end
+
+"""
+    _check_support_groups(pts, A, R, q)
+
+Check that every group of unknowns of a fit with `support = :data` is determined by its own
+data points, and throw an `ArgumentError` that names the first group that is not. `A` and
+`R` are the collocation and the roughness operator on the support, `q` the order of the
+roughness measure.
+
+The roughness measure does not see the polynomials of total degree below `q`, so the data
+points of a group (`_support_groups`) must pin them: there must be at least as many points
+as such polynomials, and the points must determine them
+(`_points_determine_polynomials`). A group that fails has no unique fit. With too few
+points the solve can still return values, which meet the data and are arbitrary between
+them; with points on a line the normal matrix of the whole fit loses positive
+definiteness. A group that passes is determined, which says nothing about how well its
+points resolve the function.
+"""
+function _check_support_groups(pts::AbstractMatrix, A::SparseMatrixCSC,
+                               R::SparseMatrixCSC, q::Int)
+    D = size(pts, 1)
+    labels, groups = _support_groups(A, R)
+    # the data points of every group: a point belongs to the group of its unknowns
+    members = [Int[] for _ in 1:groups]
+    seen = falses(size(A, 1))
+    rows = rowvals(A)
+    for j in 1:size(A, 2)
+        for p in nzrange(A, j)
+            point = rows[p]
+            if !seen[point]
+                seen[point] = true
+                push!(members[labels[j]], point)
+            end
+        end
+    end
+    needed = binomial(q - 1 + D, D)            # polynomials of total degree below q
+    for g in 1:groups
+        n_points = length(members[g])
+        if n_points >= needed && _points_determine_polynomials(pts, members[g], q)
+            continue
+        end
+        if n_points == 0
+            where_it_is = "with no data points of its own"
+        else
+            lo = [round(minimum(Float64(pts[d, p]) for p in members[g]); sigdigits = 4)
+                  for d in 1:D]
+            hi = [round(maximum(Float64(pts[d, p]) for p in members[g]); sigdigits = 4)
+                  for d in 1:D]
+            where_it_is = "with $n_points data points, between $lo and $hi"
+        end
+        if n_points < needed
+            reason = "it needs at least $needed points"
+        else
+            reason = "its points lie on a line or a plane, or close to one"
+        end
+        throw(ArgumentError(
+            "fit_scattered (:exact, support = :data): the data form $groups separate " *
+            "region(s) at this margin, and the fit of one of them, $where_it_is, is " *
+            "not determined: $reason. The roughness measure of order $q leaves the " *
+            "polynomials of total degree below $q free, and every region must pin " *
+            "them with its own points. A larger `margin` joins a region to its " *
+            "neighbours; otherwise leave these points out."))
+    end
+    return nothing
+end
+
 """
     _scattered_exact_support(pts, f, kernels, axes, qv, margin, W, iters, tol, verbose)
 
@@ -219,6 +387,11 @@ is the whole grid, the fit is that of `_scattered_exact_cholesky`. If the normal
 the support still loses positive definiteness, the fit falls back to the sparse QR of the
 stacked least-squares system while that is affordable, as `_scattered_exact_cholesky`
 does.
+
+Data in separate regions give a support in separate parts, each fitted from its own data
+points. Before the solve every part is checked to be determined by them
+(`_check_support_groups`), and an `ArgumentError` is thrown for one that is not: a region
+with too few points, or with points on a line or a plane.
 """
 function _scattered_exact_support(pts::AbstractMatrix{F}, f::Vector{F},
                                   kernels::NTuple{D,Symbol},
@@ -238,8 +411,12 @@ function _scattered_exact_support(pts::AbstractMatrix{F}, f::Vector{F},
 
     # collocation and roughness on the support; roughness rows that reach beyond it go
     A = sparse(At')[:, idx]
-    RS = _scattered_roughness_rows(kernels, axes, _isotropic_order(qv), F)
+    q = _isotropic_order(qv)
+    RS = _scattered_roughness_rows(kernels, axes, q, F)
     R = RS[findall(_support_rows(RS, keep)), idx]
+
+    # every separate part of the support must be determined by its own data points
+    _check_support_groups(pts, A, R, q)
 
     result = _scattered_auglag_normal(A, f, R' * R, W, iters, tol, verbose)
     if result === nothing

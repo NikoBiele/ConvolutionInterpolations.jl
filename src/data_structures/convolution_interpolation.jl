@@ -55,6 +55,10 @@ construction (see `precompute_nonuniform_b_all`), and the closed-form kernels (`
   per-interval weight tables of a `b` kernel (`Vector{Matrix{T}}`), or `Val(:nonuniform)`
   for a kernel whose weights are computed from the local spacing at evaluation (`:n3`,
   `:a0`, `:a1`)
+- `period::NTuple{N,Int}`: Period of each dimension in grid spacings: the data width,
+  `domain_size[d] - 1`, unless a shorter period was given. Read by the periodic boundary
+  condition and by periodic extrapolation; on a nonuniform dimension it is always the data
+  width
 """
 struct ConvolutionInterpolation{T,N,NI,TCoefs<:AbstractArray{T,N},
                                 Axs<:Tuple,KA,DT,K,EQ,KBC,DOT,LZ,DI,SZ,NU}
@@ -81,4 +85,6 @@ struct ConvolutionInterpolation{T,N,NI,TCoefs<:AbstractArray{T,N},
     integral_tails::Vector{Vector{Array{T,N}}}
     # nonuniform axes (see the docstring): nothing on a uniform axis
     nonuniform::NU
+    # period per axis in grid spacings: the data width unless a shorter one was given
+    period::NTuple{N,Int}
 end

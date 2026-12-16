@@ -167,6 +167,30 @@ Two modes:
     needs a uniform grid, `Float64` data, and more data points than there are
     polynomials of total degree below `q` in `D` variables (with `q = 5`: 35
     in 3D, 70 in 4D, 126 in 5D). It runs on the available threads.
+- `support::Symbol=:box` (`:exact` on a uniform grid, from 2D): which knots of
+  the grid the fit solves for. `:box` solves for every knot over the bounding
+  box of the data. `:data` solves only for the knots near the data and returns
+  `NaN` at the others. It is meant for data that leave part of their bounding
+  box empty: an L-shaped or ring-shaped region, a domain with a hole. There
+  the knots far from every data point are held by the roughness measure alone,
+  which makes the `:cholesky` system lose positive definiteness on fine grids
+  and lowers the accuracy near the data when it does not. With `:data` those
+  knots are left out, and the completion is free at the edge of the kept
+  knots. The interpolant of the fitted grid is then `NaN` away from the data
+  and finite at and around every data point, derivatives included;
+  antiderivatives (`derivative < 0`) are not available. A gap inside the data
+  that is wider than the margin is left out as well. `:data` is solved by
+  `:cholesky` in every dimension, so with `solver = :auto` it takes the place
+  of `:dual` from 3D. If the kept knots are the whole grid, the fit is that of
+  `:box`.
+- `margin::Real=1.5` (`support = :data` only): how far from a data point a knot
+  is still kept, in local spacings of the data: the spacing of a uniform set
+  of points with the density found around the point. A kernel that reaches
+  further than `:a4` adds its extra reach, and the margin is never smaller
+  than the kernel's reach. Raise it if the interpolant returns `NaN` between
+  data points, which can happen where the density of the data changes
+  abruptly; a wide margin brings back unknowns that no data hold, and with
+  them the loss of accuracy.
 - `W::Real=1e6` (`:exact` with `:cholesky` or `:qr`): augmented-Lagrangian
   penalty weight.
 - `iters::Int=20`, `tol::Real=1e-11` (`:exact` with `:cholesky` or `:qr`):
@@ -210,11 +234,30 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
                        lambda::Union{Symbol,Real}=:gcv,
                        bc::Union{Symbol,Tuple}=:poly,
                        solver::Symbol=:auto,
+                       support::Symbol=:box, margin::Real=1.5,
                        W::Real=1e6, iters::Int=20, tol::Real=1e-11,
                        verbose::Bool=false)
 
     solver in (:auto, :cholesky, :qr, :dual) ||
         throw(ArgumentError("solver must be :auto, :cholesky, :qr or :dual, got $solver."))
+    support in (:box, :data) ||
+        throw(ArgumentError("support must be :box or :data, got $support."))
+    margin > 0 || throw(ArgumentError("margin must be positive, got $margin."))
+    if support === :data
+        # the support is a fit on a subset of the knots of a uniform grid, which only the
+        # sparse :cholesky solver can leave out
+        mode === :exact ||
+            throw(ArgumentError("support = :data is supported with mode = :exact only."))
+        grid === :uniform ||
+            throw(ArgumentError("support = :data needs the uniform grid " *
+                                "(grid = :uniform)."))
+        size(points, 1) >= 2 ||
+            throw(ArgumentError("support = :data needs data in two or more dimensions; " *
+                                "in 1D the data fill their interval."))
+        solver in (:auto, :cholesky) ||
+            throw(ArgumentError("support = :data is solved by solver = :cholesky, got " *
+                                "solver = :$solver."))
+    end
     # the ghost rule per axis and end, normalised to ((left, right), …): a Symbol applies
     # everywhere, a pair of Symbols to both ends of every axis, a tuple of pairs per axis
     D_bc = size(points, 1)
@@ -400,7 +443,10 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
 
     # ---- solver ---------------------------------------------------------------
     q_iso = _isotropic_order(qv)
-    if solver === :auto
+    if support === :data
+        # the fit on the knots near the data exists for the sparse solver only
+        solver_used = :cholesky
+    elseif solver === :auto
         solver_used = _default_scattered_solver(D, nonuniform, Fs, Np, q_iso)
         if solver_used === :dual
             # the default must not exhaust the machine's memory: the dense system of :dual
@@ -433,8 +479,14 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
         # the isotropic H^q seminorm: in 1D the axis-wise differences, from 2D up every
         # mixed difference of total order q as well, which the scattered data alone pin too
         # loosely
-        c_int, viol = _scattered_exact_cholesky(pts, f, kernels, axes, qv, Fs(W), iters,
-                                                Fs(tol), verbose)
+        if support === :data
+            # the knots near the data as the only unknowns (fit_support.jl)
+            c_int, viol = _scattered_exact_support(pts, f, kernels, axes, qv, margin,
+                                                   Fs(W), iters, Fs(tol), verbose)
+        else
+            c_int, viol = _scattered_exact_cholesky(pts, f, kernels, axes, qv, Fs(W),
+                                                    iters, Fs(tol), verbose)
+        end
     else
         # solver = :qr: the stacked least-squares system on the interior unknowns, with
         # the same seminorm
@@ -522,6 +574,7 @@ function convolution_interpolation(points::AbstractMatrix, values::AbstractVecto
                                    q::Union{Int,Symbol}=:auto,
                                    lambda::Union{Symbol,Real}=:gcv,
                                    solver::Symbol=:auto,
+                                   support::Symbol=:box, margin::Real=1.5,
                                    W::Real=1e6, iters::Int=20, tol::Real=1e-11,
                                    verbose::Bool=false,
                                    derivative::Union{Int,Tuple{Vararg{Int}}}=0,
@@ -531,7 +584,15 @@ function convolution_interpolation(points::AbstractMatrix, values::AbstractVecto
     kernel_res = kernel === :auto ? _default_scattered_kernel(D, mode, nonuniform) : kernel
     knots, vals, _ = fit_scattered(points, values;
                                    kernel = kernel_res, mode, grid, alpha, ratio, gridsize,
-                                   oversample, q, lambda, solver, W, iters, tol, verbose)
+                                   oversample, q, lambda, solver, support, margin, W,
+                                   iters, tol, verbose)
+    # an antiderivative sums over every knot, so it cannot be formed from a grid that the
+    # support left partly empty
+    if any(<(0), derivative) && any(isnan, vals)
+        throw(ArgumentError("antiderivatives (derivative < 0) are not available for a " *
+                            "fit with support = :data that left knots out: the " *
+                            "interpolant is not defined there. Use support = :box."))
+    end
     if nonuniform
         # the gridded constructor detects the nonuniform knots and builds the nonuniform
         # interpolant, whose Vandermonde ghosts are exactly the ones the fit eliminated

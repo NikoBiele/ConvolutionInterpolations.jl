@@ -150,17 +150,25 @@ function _scattered_exact_cholesky(pts::AbstractMatrix{F}, f::Vector{F},
         return result
     end
     A, R = _scattered_operators(pts, kernels, axes, qv; isotropic = true)
+    # unknowns far from the data are the usual cause; where the support applies (uniform
+    # grids from 2D), it is the first remedy
+    remedy = "Use solver = :dual on a uniform grid, or a smaller gridsize/oversample"
+    if D >= 2 && all(ax -> ax isa AbstractRange, axes)
+        remedy = "If the data leave part of their bounding box empty, pass " *
+                 "support = :data, which fits on the knots near the data only. " *
+                 "Otherwise use solver = :dual on a uniform grid, or a smaller " *
+                 "gridsize/oversample"
+    end
     qr_bytes = (size(A, 1) + size(R, 1)) * size(A, 2) * sizeof(F)
     if qr_bytes > _EXACT_QR_FALLBACK_BYTES
         error("fit_scattered (:exact): the normal equations are not numerically " *
               "positive definite on this grid ($(size(A, 2)) unknowns for " *
               "$(size(A, 1)) points), and solving by sparse QR instead would need " *
-              "about $(round(qr_bytes / 2^30; digits = 1)) GB. Use solver = :dual on " *
-              "a uniform grid, or a smaller gridsize/oversample; solver = :qr forces " *
-              "the sparse QR.")
+              "about $(round(qr_bytes / 2^30; digits = 1)) GB. $remedy; solver = :qr " *
+              "forces the sparse QR.")
     end
     @warn "fit_scattered (:exact): the normal equations are not numerically positive " *
           "definite on this grid ($(size(A, 2)) unknowns for $(size(A, 1)) points); " *
-          "falling back to solver = :qr. A smaller gridsize/oversample avoids this."
+          "falling back to solver = :qr. $remedy to avoid this."
     return _scattered_auglag(A, f, R, W, iters, tol, verbose, Val(:qr))
 end

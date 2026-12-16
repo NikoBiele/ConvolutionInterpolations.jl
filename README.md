@@ -137,6 +137,7 @@ On a nonuniform grid the `b` kernels reproduce their full degree `p`, so derivat
 - **Any precision works out of the box**: `Float32` and `BigFloat` interpolants use the exact kernel coefficients rounded to their own precision
 - **Orthogonal grids assumption**: the separable kernel design requires mutually orthogonal grid axes
 - **Use `mode = :exact` for trusted scattered data**: exact fit with derivatives and box integrals
+- **Add `support = :data` when scattered data leave part of their box empty**: fits only near the data, `NaN` elsewhere
 - **Keep the default smoothing for noisy scattered data**: smoothing chosen automatically, with an estimate of the noise level
 - **Use `convolution_smooth` before interpolating noisy gridded data**: separable Gaussian smoothing with B ≈ 0.1 recommended
 - **Use `convolution_resample` for grid-to-grid operations**: faster than construct + evaluate, exploits separability

@@ -85,8 +85,10 @@ end
 # generates
 #     s3 = 0; for k3: (s2 = 0; for k2: (s1 = 0; @simd for k1: s1 += c·W[1][k1]);
 #                                       s2 += s1·W[2][k2]); s3 += s2·W[3][k3]
-@generated function _stencil_contract(coefs::AbstractArray{T,N}, W::NTuple{N,NTuple{K,T}},
-                                      o::NTuple{N,Int}, len::NTuple{N,Int}) where {T,N,K}
+# The weight tuples of the axes may differ in length, as with a different kernel per axis:
+# axis d reads its first len[d] weights.
+@generated function _stencil_contract(coefs::AbstractArray{T,N}, W::NTuple{N,Tuple},
+                                      o::NTuple{N,Int}, len::NTuple{N,Int}) where {T,N}
     k = [Symbol(:k, d) for d in 1:N]                     # loop index per axis
     s = [Symbol(:s, d) for d in 1:N]                     # partial sum over axes 1 … d
     idx = [:(o[$d] + $(k[d])) for d in 1:N]              # coefficient index along each axis

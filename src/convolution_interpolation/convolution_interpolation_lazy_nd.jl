@@ -120,10 +120,7 @@ function _lazy_fill_patch(itp::ConvolutionInterpolation{T,N},
     # data values: every position of the patch box inside the domain, and along a periodic
     # axis every position of the patch box, read one or more periods inward
     inside = ntuple(d -> _lazy_data_range(periodic[d], lo[d], hi[d], n[d]), Val(N))
-    @inbounds for I in CartesianIndices(inside)
-        source = ntuple(d -> _periodic_index(I[d], n[d], itp.period[d]), Val(N))
-        buf[lin(Tuple(I))] = itp.coefs[source...]
-    end
+    _lazy_copy_data!(buf, itp.coefs, lo, stride, inside, n, itp.period)
 
     # ghosts, axis by axis as in eager: pass d fills the stencil positions outside the
     # domain along d
@@ -199,6 +196,39 @@ the ghost point at `i`.
     else
         return i
     end
+end
+
+"""
+    _lazy_copy_data!(buf, coefs, lo, stride, inside, n, period)
+
+The data values of a lazy patch, copied from `coefs` into `buf`. The patch starts at data
+index `lo` and is stored column-major with the strides `stride`. `inside` holds, per axis,
+the positions of the patch that are read from the data, `n` the data points per axis and
+`period` the period per axis in grid spacings. A position outside the data, which occurs
+only on a periodic axis, takes the value at the index `_periodic_index` gives.
+
+The values are copied in runs along axis 1: the patch and data offsets of the higher axes
+are formed once per run, and the run is then read from the data by linear index.
+"""
+function _lazy_copy_data!(buf::Vector{T}, coefs::AbstractArray{T,N}, lo::NTuple{N,Int},
+                          stride::NTuple{N,Int}, inside::NTuple{N,UnitRange{Int}},
+                          n::NTuple{N,Int}, period::NTuple{N,Int}) where {T,N}
+    # column-major steps of the data array per axis
+    data_stride = ntuple(d -> prod(e -> n[e], 1:d-1; init=1), Val(N))
+    @inbounds for J in CartesianIndices(Base.tail(inside))
+        patch_base = 0                                    # patch offset of axes 2 to N
+        data_base = 0                                     # data offset of axes 2 to N
+        for d in 2:N
+            i = J[d-1]
+            patch_base += (i - lo[d]) * stride[d]
+            data_base += (_periodic_index(i, n[d], period[d]) - 1) * data_stride[d]
+        end
+        for i in inside[1]
+            source = _periodic_index(i, n[1], period[1])
+            buf[patch_base + i - lo[1] + 1] = coefs[data_base + source]
+        end
+    end
+    return buf
 end
 
 # Σ over the stencil of the patch values times Π_d w[d][k_d], contracted one axis at a time
@@ -310,16 +340,11 @@ end
         # forms them
         _lazy_patch_sum(itp, pos_ids, w)
     else
-        # the whole stencil lies inside the domain: the stencil sum over the data
-        acc = zero(T)
-        @inbounds for offsets in Iterators.product(ntuple(d -> -(itp.eqs[d]-1):itp.eqs[d],
-                                                          N)...)
-            idxs = ntuple(d -> pos_ids[d] + offsets[d], N)
-            coef = itp.coefs[idxs...]
-            kernel_val = prod(ntuple(d -> w[d][offsets[d] + itp.eqs[d]], Val(N)))
-            acc += coef * kernel_val
-        end
-        acc
+        # the whole stencil lies inside the domain: contracted with the data one axis at a
+        # time. Stencil entry k of axis d is the data value at first_index[d] + k
+        first_index = ntuple(d -> pos_ids[d] - itp.eqs[d], Val(N))
+        len = ntuple(d -> 2 * itp.eqs[d], Val(N))         # stencil length per axis
+        _stencil_contract(itp.coefs, w, first_index, len)
     end
 
     return @inbounds @fastmath result * prod((-one(T)/itp.h[d])^DO[d] for d in 1:N)

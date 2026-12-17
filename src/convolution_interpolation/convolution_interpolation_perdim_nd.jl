@@ -18,12 +18,11 @@ function (itp::ConvolutionInterpolation{T,N,0,TCoefs,Axs,KA,HigherDimension{N},K
     # Kernel weights per dimension, each with its own kernel and derivative order
     w = _column_weights_per_dim(Val(_kernel_sym(itp.kernel_sym)), Val(DO), diff_right)
 
-    result = zero(T)
-    @inbounds for offsets in Iterators.product(ntuple(d -> -(itp.eqs[d]-1):itp.eqs[d],
-                                                      N)...)
-        c = itp.coefs[(pos_ids .+ offsets)...]
-        kernel_val = prod(ntuple(d -> w[d][offsets[d] + itp.eqs[d]], Val(N)))
-        result += c * kernel_val
-    end
+    # the stencil, contracted with the coefficients one axis at a time. Stencil entry k of
+    # axis d is the coefficient at first_index[d] + k, and the stencil length follows the
+    # kernel of the axis
+    first_index = ntuple(d -> pos_ids[d] - itp.eqs[d], Val(N))
+    len = ntuple(d -> 2 * itp.eqs[d], Val(N))             # stencil length per axis
+    result = _stencil_contract(itp.coefs, w, first_index, len)
     return result * _perdim_scale(itp.h, Val(DO))
 end

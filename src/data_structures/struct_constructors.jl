@@ -134,9 +134,9 @@ from value types, so that the interpolant's kernel and order are fixed at compil
 ConvolutionKernel(::Val{K}, ::Val{DO}) where {K,DO} = ConvolutionKernel{K,DO}()
 
 """
-    GaussianConvolutionKernel{B}
+    GaussianConvolutionKernel{B,NT,TH}
 
-A type representing a Gaussian smoothing convolution kernel with parameter `B`.
+A type representing a Gaussian smoothing convolution kernel with parameter `B,NT,TH`.
 
 This type encapsulates the behavior of a Gaussian kernel used for convolution
 interpolation. The Gaussian kernel provides smooth interpolation with infinite
@@ -147,18 +147,18 @@ differentiability but introduces controlled blurring.
 
 The implementation defines specific behavior through method specialization.
 """
-struct GaussianConvolutionKernel{B,NT} end
+struct GaussianConvolutionKernel{B,NT,TH} end
 
 """
-    GaussianConvolutionKernel(::Val{B}) where B
+    GaussianConvolutionKernel(::Val{B,NT,TH}) where {B,NT,TH}
 
-Construct a `GaussianConvolutionKernel{B}` type from a `Val{B}` for dispatch purposes.
+Construct a `GaussianConvolutionKernel{B,NT,TH}` type from a `Val{B,NT,TH}` for dispatch purposes.
 
-This is a convenience constructor that creates a `GaussianConvolutionKernel{B}` instance
+This is a convenience constructor that creates a `GaussianConvolutionKernel{B,NT,TH}` instance
 from a value type, used for implementing specialized Gaussian kernel methods.
 """
-GaussianConvolutionKernel(::Val{B}, ::Val{NT}) where {B,NT} =
-    GaussianConvolutionKernel{B,NT}()
+GaussianConvolutionKernel(::Val{B}, ::Val{NT}, ::Val{TH}) where {B,NT,TH} =
+    GaussianConvolutionKernel{B,NT,TH}()
 
 """
     IntegralOrders{DO}

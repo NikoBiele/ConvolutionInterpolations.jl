@@ -70,10 +70,10 @@ function convolution_smooth(knots::NTuple{N,AbstractVector}, values::AbstractArr
 
     # precompute normalized kernel weights once — reused for all dims, all slices, all
     # points
-    norm  = θ(B, NT)
+    norm  = θ(NT, B)
     kw    = zeros(T, 2*eqs_d+1)
     for l in -eqs_d:eqs_d
-        kw[l + eqs_d + 1] = exp(-B * T(l)^2) / norm
+        kw[l + eqs_d + 1] = exp(-B * T(l)^2) * norm
     end
     l_range = -eqs_d:eqs_d
 
@@ -206,10 +206,19 @@ function convolution_gaussian(knots::NTuple{N,AbstractVector}, values::AbstractA
     return ConvolutionExtrapolation(itp, _extrap_type(extrap))
 end
 
+@inline function θ(terms::Int, B::G) where G
+    sum, expB = one(G), exp(-B)
+    for n in 1:terms
+        term = 2 * expB^(n^2)
+        sum += term
+    end
+    return one(G) / sum
+end
+
 # internal function
 function convolution_gaussian_itp(knots::NTuple{N,AbstractVector},
                                   values::AbstractArray{T,N}, B::P) where {T,N,P}
-        uniform_dims = ntuple(d -> is_uniform_grid(knots[d]), N)
+    uniform_dims = ntuple(d -> is_uniform_grid(knots[d]), N)
     if !all(uniform_dims)
         throw(ArgumentError("Gaussian kernel not supported for non-uniform grids."))
     end
@@ -243,7 +252,8 @@ function convolution_gaussian_itp(knots::NTuple{N,AbstractVector},
     coefs, knots_new = _build_eager_coefs(knots, values, eqs, bc, KS, h, Val(true))
     x0 = ntuple(d -> T(first(knots_new[d])), N)
     # the Gaussian kernel of every axis; the evaluator dispatches on this field
-    kernel_type = ntuple(_ -> GaussianConvolutionKernel(Val(B), Val(eqs_for_gaussian)), N)
+    kernel_type = ntuple(_ -> GaussianConvolutionKernel(Val(B),
+                            Val(eqs_for_gaussian), Val(θ(eqs_for_gaussian, B))), N)
     dimension = N <= 3 ? Val(N) : HigherDimension(Val(N))
     do_type = _build_do_type(Val{DV}())
     anchor = ntuple(d -> zero(T), N)

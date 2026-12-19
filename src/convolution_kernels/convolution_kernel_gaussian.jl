@@ -1,5 +1,5 @@
 """
-    (::GaussianConvolutionKernel{B})(s) where B
+    (::GaussianConvolutionKernel{B,NT,TH})(s) where {B,NT,TH}
 
 Evaluate a Gaussian smoothing kernel at position `s`.
 
@@ -15,21 +15,7 @@ This kernel has infinite support (truncated in practice) and C∞ continuity, bu
 not reproduce polynomials — it blurs the signal by design. Useful for noisy data where
 exact interpolation is undesirable.
 """
-@inline function (::GaussianConvolutionKernel{B,NT})(s) where {B,NT}
+@inline function (::GaussianConvolutionKernel{B,NT,TH})(s) where {B,NT,TH}
     # Gaussian style smoothing kernel
-    return f(s, B, NT)
-end
-
-@inline function θ(B::G, terms::Int) where G
-    q = exp(-B)
-    sum = G(1.0)
-    for n in 1:terms
-        term = 2 * q^(n^2)
-        sum += term
-    end
-    return sum
-end
-
-@inline function f(x::T, B::G, terms::Int) where {G,T}
-    return G(1.0) / θ(B, terms) * exp(-B * x^2) # 
+    return TH * exp(-B * s^2) 
 end

@@ -5,8 +5,8 @@
 
 # Stencil of one axis: the index of the coefficient before it and the kernel weight of each
 # entry
-@inline function _gaussian_axis_stencil(kernel::GaussianConvolutionKernel{B,NT},
-                                        knots::AbstractVector{T}, h::T, x::T) where {B,NT,T}
+@inline function _gaussian_axis_stencil(kernel::GaussianConvolutionKernel{B,NT,TH},
+                                        knots::AbstractVector{T}, h::T, x::T) where {B,NT,TH,T}
     eqs = NT + 1
     i_float = (x - knots[1]) / h + one(T)
     i = clamp(floor(Int, i_float), eqs, length(knots) - eqs)

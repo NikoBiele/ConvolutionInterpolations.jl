@@ -7,7 +7,9 @@ Returns an array of the same size as `values` with noise reduced.
 # Arguments
 - `knots`: grid — an `AbstractVector` (1D) or `NTuple{N,AbstractVector}` (ND). Every axis
   must be increasing and uniformly spaced.
-- `values`: array of values to smooth, must have `size(values, d) == length(knots[d])`
+- `values`: array of values to smooth, must have `size(values, d) == length(knots[d])`. The
+  elements may be static vectors or matrices, each component treated as its own scalar
+  array (see `convolution_interpolation`).
 - `B`: Gaussian width parameter. Larger `B` means a narrower kernel (less smoothing),
   smaller `B` means a wider kernel (more smoothing). **B ≤ 0.1 recommended** for
   effective noise reduction.
@@ -159,7 +161,9 @@ by `B`. Useful for noisy data where exact interpolation is undesirable.
 
 # Arguments
 - `knots`: grid — an `AbstractVector` (1D) or `NTuple{N,AbstractVector}` (ND)
-- `values`: array of values, must have `size(values, d) == length(knots[d])`
+- `values`: array of values, must have `size(values, d) == length(knots[d])`. The elements
+  may be static vectors or matrices, each component treated as its own scalar array (see
+  `convolution_interpolation`).
 - `B`: Gaussian width parameter. Larger `B` means narrower kernel (less smoothing),
   smaller `B` means wider kernel (more smoothing). `B` up to 0.34 is accepted, above which
   the kernel is no longer a partition of unity between the knots; `B ≈ 0.1` is the usual

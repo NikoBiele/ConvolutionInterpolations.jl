@@ -1,12 +1,15 @@
 """
-    convolution_interpolation(knots, values::AbstractArray{T,N}; kwargs...) where {T,N}
+    convolution_interpolation(knots, values::AbstractArray{E,N}; kwargs...) where {E,N}
 
 Create a convolution-based interpolation object with automatic optimization and boundary
 handling.
 
 # Arguments
 - `knots`: Vector or range (1D) or tuple of vectors/ranges (N-D) of grid coordinates.
-- `values`: Array of values at the grid points.
+- `values`: Array of values at the grid points. The elements are numbers, or static vectors
+  or matrices of numbers (`SVector`, `SMatrix` from StaticArrays.jl). With static arrays the
+  interpolant returns that type, and every component is interpolated exactly as its own
+  scalar array would be, boundary handling included.
 
 # Keyword Arguments
 - `kernel::Symbol=:auto`: Convolution kernel to use. The default depends on the dimension,

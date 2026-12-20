@@ -1,5 +1,5 @@
 """
-    ConvolutionInterpolation(knots, vs::AbstractArray{T,N}; kwargs...) where {T,N}
+    ConvolutionInterpolation(knots, vs::AbstractArray{E,N}; kwargs...) where {E,N}
 
 Construct a convolution interpolation object with exact kernel weights. Evaluation is
 independent of the grid size on a uniform axis; a nonuniform axis adds a search for the
@@ -14,7 +14,8 @@ or all `:a1`; antiderivatives and lazy ghosts are not available there.
 
 # Arguments
 - `knots`: Vector or range (1D) or tuple of vectors/ranges (N-D) of grid coordinates.
-- `vs`: Array of values at the grid points.
+- `vs`: Array of values at the grid points. The elements may be static vectors or matrices,
+  each component treated as its own scalar array (see `convolution_interpolation`).
 
 # Keyword Arguments
 - `kernel::Symbol=:auto`: Convolution kernel to use. The default depends on the dimension,

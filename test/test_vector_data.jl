@@ -257,4 +257,20 @@ end
         @test vector_call_bytes(eager, (0.3031, -0.2071)) == 0
         @test vector_call_bytes(lazy, (-0.9993, -0.9993)) == 0
     end
+
+    @testset "unsupported element types" begin
+        println("    - elements that are neither numbers nor static arrays are rejected...")
+        xs = range(0.0, 1.0, length = 21)
+        # ordinary vectors and tuples as elements
+        nested = [[sin(x), cos(x)] for x in xs]
+        tuples = [(sin(x), cos(x)) for x in xs]
+        for data in (nested, tuples)
+            @test_throws ArgumentError convolution_interpolation(xs, data)
+            @test_throws ArgumentError convolution_interpolation(xs, data; kernel = :b5)
+            @test_throws ArgumentError ConvolutionInterpolation(xs, data)
+            @test_throws ArgumentError convolution_gaussian(xs, data, 0.1)
+            @test_throws ArgumentError convolution_resample((xs,), (xs,), data;
+                                                            kernel = :b5)
+        end
+    end
 end

@@ -12,7 +12,9 @@ interpolant and evaluating it point by point.
 - `knots_out`: the output points of each axis, in the same format. They need not be
   uniformly spaced, but along every axis they must lie within the range of `knots_in`:
   resampling does not extrapolate.
-- `values`: the data on `knots_in`, with `size(values, d) == length(knots_in[d])`.
+- `values`: the data on `knots_in`, with `size(values, d) == length(knots_in[d])`. The
+  elements may be static vectors or matrices, each component treated as its own scalar
+  array (see `convolution_interpolation`).
 
 An `ArgumentError` is thrown when the input knots do not match the data, are not uniform, or
 when an output point lies outside their range. For data on a nonuniform grid, or to

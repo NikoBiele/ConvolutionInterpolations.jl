@@ -1,16 +1,23 @@
-# Coefficients of data whose elements have components (static vectors and matrices). Every
+# Data whose elements have components: static vectors and matrices (`StaticArray`). Every
 # component is built on its own by the scalar code and the results are joined, so an
 # interpolant of such data equals its components interpolated separately, ghost values
-# included. The element type needs `length(E)`, indexing by component and construction from
-# a tuple of its components, which static arrays provide.
+# included.
 
 """
     _coordinate_type(::Type{E})
 
 The scalar type of the coordinates that belongs to data of element type `E`: `E` itself for
-scalar data, the type of the components otherwise (`Float64` for `SVector{3,Float64}`).
+numbers, the type of the components for static arrays (`Float64` for `SVector{3,Float64}`).
+Every other element type is rejected with an `ArgumentError`: this is where the constructors
+check what kind of data they are given.
 """
-_coordinate_type(::Type{E}) where {E} = eltype(E)
+_coordinate_type(::Type{E}) where {E<:Number} = E
+_coordinate_type(::Type{E}) where {E<:StaticArray} = eltype(E)
+function _coordinate_type(::Type{E}) where {E}
+    throw(ArgumentError("values of element type $E are not supported: the elements must " *
+                        "be numbers, or static arrays of numbers (SVector or SMatrix " *
+                        "from StaticArrays.jl)."))
+end
 
 """
     _split_component(vs::AbstractArray, m::Int)
@@ -41,7 +48,7 @@ end
 function _build_eager_coefs(knots::NTuple{N,AbstractVector}, vs::AbstractArray{E,N},
                             eqs, bc, kernel, h, ::Val{UG};
                             periods::NTuple{N,Int}=ntuple(d -> size(vs, d) - 1, N)
-                            ) where {N,E<:AbstractArray,UG}
+                            ) where {N,E<:StaticArray,UG}
     knots_new = expand_knots(knots, ntuple(d -> eqs[d] - 1, N))
     parts = ntuple(m -> create_convolutional_coefs(_split_component(vs, m), h, eqs, bc,
                                                    kernel, Val(UG); periods),
@@ -54,7 +61,7 @@ end
 function create_nonuniform_b_coefs_perdim(vs::AbstractArray{E,N},
                                           knots::NTuple{N,AbstractVector},
                                           degrees::NTuple{N,Symbol}
-                                          ) where {E<:AbstractArray,N}
+                                          ) where {E<:StaticArray,N}
     parts = ntuple(m -> create_nonuniform_b_coefs_perdim(_split_component(vs, m), knots,
                                                          degrees),
                    Val(length(E)))
@@ -65,7 +72,7 @@ end
 # component from the scalar method, joined into one array, and the extended knots, which
 # are the same for every component
 function create_nonuniform_coefs(vs::AbstractArray{E,N}, knots::NTuple{N,AbstractVector};
-                                 degree::Symbol=:n3) where {E<:AbstractArray,N}
+                                 degree::Symbol=:n3) where {E<:StaticArray,N}
     # (coefficients, extended knots) of every component
     built = ntuple(m -> create_nonuniform_coefs(_split_component(vs, m), knots; degree),
                    Val(length(E)))
@@ -78,7 +85,7 @@ end
 # depend only on the kernels and orders, so they are the same for every component.
 function _build_region_tails(coefs::AbstractArray{E,N}, kernels::NTuple{N,Symbol},
                              orders::NTuple{N,Int},
-                             eqs::NTuple{N,Int}) where {E<:AbstractArray,N}
+                             eqs::NTuple{N,Int}) where {E<:StaticArray,N}
     # the tails of every component: per region, one array per moment
     built = ntuple(m -> _build_region_tails(_split_component(coefs, m), kernels, orders,
                                             eqs),
@@ -123,7 +130,7 @@ end
 # component gets the ghost values, and the :detect decisions, of its own scalar interpolant.
 function _lazy_patch_sum(itp::ConvolutionInterpolation{T,N,NI,TCoefs},
                          pos::NTuple{N,Int},
-                         w) where {T,N,NI,E<:AbstractArray,TCoefs<:AbstractArray{E,N}}
+                         w) where {T,N,NI,E<:StaticArray,TCoefs<:AbstractArray{E,N}}
     eqs = itp.eqs                                         # stencil half-width per axis
     len = ntuple(d -> 2eqs[d], Val(N))                    # stencil length per axis
     parts = ntuple(Val(length(E))) do m
@@ -140,7 +147,7 @@ end
 # Gaussian smoothing of data with components: every component smoothed by the scalar
 # method, joined into one array
 function convolution_smooth(knots::NTuple{N,AbstractVector}, values::AbstractArray{E,N},
-                            B) where {N,E<:AbstractArray}
+                            B) where {N,E<:StaticArray}
     parts = ntuple(m -> convolution_smooth(knots, _split_component(values, m), B),
                    Val(length(E)))
     return _join_components(E, parts)
@@ -148,7 +155,7 @@ end
 
 # The same for knots given as a single vector in 1D
 function convolution_smooth(knots::AbstractVector, values::AbstractArray{E,1},
-                            B) where {E<:AbstractArray}
+                            B) where {E<:StaticArray}
     return convolution_smooth((knots,), values, B)
 end
 
@@ -160,7 +167,7 @@ function convolution_resample_internal(knots_in::NTuple{N,AbstractVector},
                                        kernels::NTuple{N,Symbol},
                                        derivatives::NTuple{N,Int},
                                        bcs::NTuple{N,Tuple{Symbol,Symbol}}
-                                       ) where {N,E<:AbstractArray}
+                                       ) where {N,E<:StaticArray}
     parts = ntuple(m -> convolution_resample_internal(knots_in, knots_out,
                                                       _split_component(values, m),
                                                       kernels, derivatives, bcs),

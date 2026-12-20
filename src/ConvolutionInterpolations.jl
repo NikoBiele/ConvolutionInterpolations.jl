@@ -2,6 +2,7 @@ module ConvolutionInterpolations
 
 using LinearAlgebra
 using SparseArrays
+using StaticArrays: StaticArray
 
 include("data_structures/data_structures.jl")
 include("convolution/convolution.jl")

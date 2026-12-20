@@ -1,0 +1,7 @@
+include("calculus_shared.jl")
+include("calculus_gradient.jl")
+include("calculus_hessian.jl")
+include("calculus_laplacian.jl")
+include("calculus_jacobian.jl")
+include("calculus_divergence.jl")
+include("calculus_curl.jl")

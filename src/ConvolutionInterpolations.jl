@@ -2,7 +2,7 @@ module ConvolutionInterpolations
 
 using LinearAlgebra
 using SparseArrays
-using StaticArrays: StaticArray
+using StaticArrays: StaticArray, SVector, SMatrix
 
 include("data_structures/data_structures.jl")
 include("convolution/convolution.jl")
@@ -11,6 +11,7 @@ include("convolution_kernels/convolution_kernels.jl")
 include("convolution_interpolation/convolution_interpolation.jl")
 include("convolution_coefs/convolution_coefs.jl")
 include("convolution_fit_scattered/convolution_fit_scattered.jl")
+include("convolution_calculus/convolution_calculus.jl")
 
 export 
     # Main convenience functions
@@ -22,6 +23,14 @@ export
     convolution_suggest,
     fit_scattered,
 
+    # Vector calculus on interpolants
+    convolution_gradient,
+    convolution_hessian,
+    convolution_laplacian,
+    convolution_jacobian,
+    convolution_divergence,
+    convolution_curl,
+    
     # Core interpolation type for advanced users
     ConvolutionInterpolation,
     

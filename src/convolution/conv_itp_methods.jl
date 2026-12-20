@@ -5,13 +5,21 @@
 # kernel, which selects the nonuniform builder, so a call without keywords behaves exactly
 # like one with default keywords.
 
-@inline _to_eltype(::Type{T}, x) where T = eltype(x) === T ? x : T.(x)
+# the knots `x` in the coordinate type of data whose element type is `E`: the element type
+# itself for scalar data, the type of its components otherwise
+@inline function _to_eltype(::Type{E}, x) where {E}
+    T = _coordinate_type(E)
+    if eltype(x) === T
+        return x
+    end
+    return T.(x)
+end
 
 @inline _all_uniform(knots) = all(k -> is_uniform_grid(k), knots)
 
 function convolution_interpolation(knots::AbstractVector, values::Array{T,1}) where {T}
    is_uniform_grid(knots) || return convolution_interpolation(knots, values; kernel=:auto)
-   knots_t = (eltype(knots) === T ? knots : T.(knots),)
+   knots_t = (_to_eltype(T, knots),)
    kernels = (:b7,)
    lazy = _default_lazy(size(values), kernels, (0,))
    return ConvolutionExtrapolation(

@@ -171,7 +171,7 @@ kernel (`_axis_stencils`), contracted with the coefficients one axis at a time
 function (itp::ConvolutionInterpolation{T,N,0,TCoefs,Axs,KA,DT,
             NonUniformMixedOrderKernel{K},
             EQ,KBC,DerivativeOrder{DO},LZ,Val{0}})(x::Vararg{Number,N}) where
-            {T<:AbstractFloat,N,TCoefs<:AbstractArray{T,N},Axs,KA,DT,K,EQ,KBC,DO,LZ}
+            {T<:AbstractFloat,N,E,TCoefs<:AbstractArray{E,N},Axs,KA,DT,K,EQ,KBC,DO,LZ}
     x = T.(x)
     o, W, len, scale = _axis_stencils(itp.nonuniform, Val(K), Val(DO), itp.knots, itp.h,
                                       itp.eqs, x)

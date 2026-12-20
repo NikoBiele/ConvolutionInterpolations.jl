@@ -24,8 +24,8 @@ See also: `ConvolutionInterpolation`, `_column_weights_per_dim`.
                     LowerOrderKernel{(:a0,:a0,:a0)},
                     EQ,KBC,DerivativeOrder{DO},
                     Val{false},
-                    Val{0}})(x::Vararg{Number,3}) where {T<:AbstractFloat,
-                    TCoefs<:AbstractArray{T,3},
+                    Val{0}})(x::Vararg{Number,3}) where {T<:AbstractFloat,E,
+                    TCoefs<:AbstractArray{E,3},
                     Axs<:Tuple{<:AbstractVector,<:AbstractVector,<:AbstractVector},
                     KA<:Tuple{<:Nothing,<:Nothing,<:Nothing},EQ<:Tuple{Int,Int,Int},
                     KBC<:Tuple{<:Tuple{Symbol,Symbol},<:Tuple{Symbol,Symbol},
@@ -71,10 +71,10 @@ end
                     LowerOrderKernel{(:a1,:a1,:a1)},
                     EQ,KBC,DerivativeOrder{DO},
                     Val{false},
-                    Val{0}})(x::Vararg{Number,3}) where {T<:AbstractFloat,
-                    TCoefs<:AbstractArray{T,3},
-                    Axs<:NTuple{3,<:AbstractVector},KA<:NTuple{3,<:Nothing},
-                    EQ<:NTuple{3,Int},
+                    Val{0}})(x::Vararg{Number,3}) where {T<:AbstractFloat,E,
+                    TCoefs<:AbstractArray{E,3},
+                    Axs<:Tuple{<:AbstractVector,<:AbstractVector,<:AbstractVector},
+                    KA<:Tuple{<:Nothing,<:Nothing,<:Nothing},EQ<:Tuple{Int,Int,Int},
                     KBC<:Tuple{<:Tuple{Symbol,Symbol},<:Tuple{Symbol,Symbol},
                     <:Tuple{Symbol,Symbol}},DO}
                     
@@ -112,8 +112,9 @@ end
 
 function (itp::ConvolutionInterpolation{T,3,0,TCoefs,Axs,KA,Val{3},HigherOrderKernel{K},
                 EQ,KBC,DerivativeOrder{DO},Val{false},Val{0}})(x::Vararg{Number,3}) where
-                {T<:AbstractFloat,TCoefs<:AbstractArray{T,3},
-                Axs<:NTuple{3,<:AbstractVector},KA<:NTuple{3,<:Nothing},K,EQ<:NTuple{3,Int},
+                {T<:AbstractFloat,E,TCoefs<:AbstractArray{E,3},
+                Axs<:Tuple{<:AbstractVector,<:AbstractVector,<:AbstractVector},
+                KA<:Tuple{<:Nothing,<:Nothing,<:Nothing},K,EQ<:Tuple{Int,Int,Int},
                 KBC<:Tuple{<:Tuple{Symbol,Symbol},<:Tuple{Symbol,Symbol},
                 <:Tuple{Symbol,Symbol}},
                 DO}
@@ -136,15 +137,15 @@ function (itp::ConvolutionInterpolation{T,3,0,TCoefs,Axs,KA,Val{3},HigherOrderKe
     wx, wy, wz = _column_weights_per_dim(Val(K), Val(DO),
                                          (x_diff_right, y_diff_right, z_diff_right))
 
-    # Tensor sum: one product per coefficient
+    # Tensor sum: one product per coefficient, accumulated in the coefficients' own type
     ox = i - itp.eqs[1]
     oy = j - itp.eqs[2]
     oz = k - itp.eqs[3]
-    result = zero(T)
+    result = zero(E)
     @inbounds for kz in 1:length(wz)
-        plane = zero(T)
+        plane = zero(E)
         for ky in 1:length(wy)
-            row = zero(T)
+            row = zero(E)
             @simd for kx in 1:length(wx)
                 row += itp.coefs[ox + kx, oy + ky, oz + kz] * wx[kx]
             end

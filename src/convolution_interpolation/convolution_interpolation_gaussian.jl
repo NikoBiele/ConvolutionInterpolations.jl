@@ -4,14 +4,16 @@
 # contracted with the coefficients in `_stencil_contract`, as for the polynomial kernels.
 
 # Stencil of one axis: the index of the coefficient before it and the kernel weight of each
-# entry
+# entry. On the uniform grid the distance from x to knot m, in spacings, is i_float - m, so
+# the weights need no knot lookups: indexing a knot range is much slower
 @inline function _gaussian_axis_stencil(kernel::GaussianConvolutionKernel{B,NT,TH},
-                                        knots::AbstractVector{T}, h::T, x::T) where {B,NT,TH,T}
+                                        knots::AbstractVector{T}, h::T,
+                                        x::T) where {B,NT,TH,T}
     eqs = NT + 1
     i_float = (x - knots[1]) / h + one(T)
     i = clamp(floor(Int, i_float), eqs, length(knots) - eqs)
     o = i - eqs
-    w = ntuple(k -> kernel((x - knots[o + k]) / h), Val(2 * (NT + 1)))
+    w = ntuple(k -> kernel(i_float - T(o + k)), Val(2 * (NT + 1)))
     return o, w
 end
 
@@ -40,7 +42,7 @@ axis' kernel. Allocation-free, O(eqs^N) per evaluation.
 """
 function (itp::ConvolutionInterpolation{T,N,0,TCoefs,Axs,KA,DT,K,EQ,KBC,
             DerivativeOrder{DO},Val{false},Val{0}})(x::Vararg{Number,N}) where
-            {T<:AbstractFloat,N,TCoefs<:AbstractArray{T,N},Axs,
+            {T<:AbstractFloat,N,E,TCoefs<:AbstractArray{E,N},Axs,
             KA<:NTuple{N,GaussianConvolutionKernel},
             DT,K,EQ,KBC,DO}
     x = T.(x)

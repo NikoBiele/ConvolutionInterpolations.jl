@@ -1,6 +1,6 @@
 """
-    ConvolutionInterpolation{T,N,NI,TCoefs<:AbstractArray{T,N},
-                                 Axs<:Tuple,KA,DT,K,EQ,KBC,DOT,LZ,DI,SZ,NU}
+    ConvolutionInterpolation{T,N,NI,TCoefs<:AbstractArray{<:Any,N},
+                                 Axs<:Tuple,KA,DT,K,EQ,KBC,DOT,LZ,DI,SZ,NU,TL}
 
 Convolution interpolation on uniform and nonuniform grids. On uniform axes the kernel
 weights are computed exactly from each kernel's polynomial pieces (see `_column_rows`), so
@@ -11,10 +11,12 @@ construction (see `precompute_nonuniform_b_all`), and the closed-form kernels (`
 `:a1`) adapt their weights to the local spacing at evaluation.
 
 # Type Parameters
-- `T`: Element type of the interpolated values
+- `T`: Scalar type of the coordinates (knots, grid spacing, query points). For scalar data
+  it is also the element type of the interpolated values
 - `N`: Number of dimensions
 - `NI`: Number of integral dimensions (derivative order -1)
-- `TCoefs`: Type of the coefficient array
+- `TCoefs`: Type of the coefficient array. Its element type is the type of the interpolated
+  values (`T` for scalar data)
 - `Axs`: Type of the knots (typically a tuple of ranges)
 - `KA`: Kernel type per dimension (`nothing` for polynomial kernels)
 - `DT`: Dimension type for dispatch (`Val{N}` for N ≤ 3, `HigherDimension{N}` otherwise)
@@ -26,6 +28,8 @@ construction (see `precompute_nonuniform_b_all`), and the closed-form kernels (`
 - `DI`: Integral dimension type for dispatch
 - `SZ`: Type of the data domain size
 - `NU`: Type of the per-axis nonuniform data (a tuple of `Nothing` on a uniform grid)
+- `TL`: Type of the antiderivative region tails: `Vector{Vector{Array{E,N}}}`, with `E` the
+  element type of the coefficients
 
 # Fields
 - `coefs::TCoefs`: Coefficients, extended with ghost points (eager mode) or raw values (lazy
@@ -48,9 +52,9 @@ construction (see `precompute_nonuniform_b_all`), and the closed-form kernels (`
 - `integral_entries::NTuple{N,Matrix{T}}`: For each integral dimension, the exact
   polynomials (in the position within the cell) that near-anchor coefficients contribute
   left of the stencil
-- `integral_tails::Vector{Vector{Array{T,N}}}`: For at most 3 integral dimensions, the left
-  tails of every region: entry `mask` holds one array per combination of powers of the
-  positions within the cell (see `_build_region_tails`)
+- `integral_tails::TL`: For at most 3 integral dimensions, the left tails of every region:
+  entry `mask` holds one array per combination of powers of the positions within the cell,
+  with the element type of the coefficients (see `_build_region_tails`)
 - `nonuniform::NU`: Per axis, `nothing` on a uniform axis; on a nonuniform axis the
   per-interval weight tables of a `b` kernel (`Vector{Matrix{T}}`), or `Val(:nonuniform)`
   for a kernel whose weights are computed from the local spacing at evaluation (`:n3`,
@@ -60,8 +64,8 @@ construction (see `precompute_nonuniform_b_all`), and the closed-form kernels (`
   condition and by periodic extrapolation; on a nonuniform dimension it is always the data
   width
 """
-struct ConvolutionInterpolation{T,N,NI,TCoefs<:AbstractArray{T,N},
-                                Axs<:Tuple,KA,DT,K,EQ,KBC,DOT,LZ,DI,SZ,NU}
+struct ConvolutionInterpolation{T,N,NI,TCoefs<:AbstractArray{<:Any,N},
+                                Axs<:Tuple,KA,DT,K,EQ,KBC,DOT,LZ,DI,SZ,NU,TL}
     coefs::TCoefs
     domain_size::SZ
     knots::Axs
@@ -81,8 +85,9 @@ struct ConvolutionInterpolation{T,N,NI,TCoefs<:AbstractArray{T,N},
     integral_taylor::NTuple{N, Matrix{T}}
     # per integral dimension: near-anchor entry polynomials
     integral_entries::NTuple{N, Matrix{T}}
-    # left tails of every region (≤ 3 integral dimensions)
-    integral_tails::Vector{Vector{Array{T,N}}}
+    # left tails of every region (≤ 3 integral dimensions): arrays with the element type of
+    # the coefficients
+    integral_tails::TL
     # nonuniform axes (see the docstring): nothing on a uniform axis
     nonuniform::NU
     # period per axis in grid spacings: the data width unless a shorter one was given

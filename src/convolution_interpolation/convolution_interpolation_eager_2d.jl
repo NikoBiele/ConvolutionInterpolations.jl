@@ -24,13 +24,13 @@ See also: `ConvolutionInterpolation`, `_column_weights_per_dim`.
                     LowerOrderKernel{(:a0, :a0)},
                     EQ,KBC,DerivativeOrder{DO},Val{false},
                     Val{0}})(x::Vararg{Number,2}) where
-                    {T<:AbstractFloat,TCoefs<:AbstractArray{T,2},
+                    {T<:AbstractFloat,E,TCoefs<:AbstractArray{E,2},
                     Axs<:Tuple{<:AbstractVector,<:AbstractVector},
                     KA<:Tuple{<:Nothing,<:Nothing},EQ<:Tuple{Int,Int},
                     KBC<:Tuple{<:Tuple{Symbol,Symbol},<:Tuple{Symbol,Symbol}},DO}
 
     x = T.(x)
-    # specialized dispatch for 2d nearest neighbor kernel 
+    # specialized dispatch for 2d nearest neighbor kernel
     # First dimension (x)
     i_float = (x[1] - itp.x0[1]) / itp.h[1] + one(T)
     i = clamp(floor(Int, i_float), itp.eqs[1], length(itp.knots[1]) - itp.eqs[1])
@@ -56,7 +56,7 @@ end
                     LowerOrderKernel{(:a1, :a1)},
                     EQ,KBC,DerivativeOrder{DO},Val{false},
                     Val{0}})(x::Vararg{Number,2}) where
-                    {T<:AbstractFloat,TCoefs<:AbstractArray{T,2},
+                    {T<:AbstractFloat,E,TCoefs<:AbstractArray{E,2},
                     Axs<:Tuple{<:AbstractVector,<:AbstractVector},
                     KA<:Tuple{<:Nothing,<:Nothing},EQ<:Tuple{Int,Int},
                     KBC<:Tuple{<:Tuple{Symbol,Symbol},<:Tuple{Symbol,Symbol}},DO}
@@ -74,9 +74,9 @@ end
     y_diff_left = j_float - T(j)
 
     # Bilinear interpolation
-    return @inbounds @fastmath ((1-x_diff_left)*(1-y_diff_left)*itp.coefs[i, j] + 
-                        x_diff_left*(1-y_diff_left)*itp.coefs[i+1, j] + 
-                        (1-x_diff_left)*y_diff_left*itp.coefs[i, j+1] + 
+    return @inbounds @fastmath ((1-x_diff_left)*(1-y_diff_left)*itp.coefs[i, j] +
+                        x_diff_left*(1-y_diff_left)*itp.coefs[i+1, j] +
+                        (1-x_diff_left)*y_diff_left*itp.coefs[i, j+1] +
                         x_diff_left*y_diff_left*itp.coefs[i+1, j+1]) *
                         (-one(T)/itp.h[1])^DO[1] * (-one(T)/itp.h[2])^DO[2]
 end
@@ -84,7 +84,7 @@ end
 function (itp::ConvolutionInterpolation{T,2,0,TCoefs,Axs,KA,Val{2},
             HigherOrderKernel{K},EQ,KBC,DerivativeOrder{DO},Val{false},
             Val{0}})(x::Vararg{Number,2}) where
-            {T<:AbstractFloat,TCoefs<:AbstractArray{T,2},
+            {T<:AbstractFloat,E,TCoefs<:AbstractArray{E,2},
             Axs<:Tuple{<:AbstractVector,<:AbstractVector},
             KA<:Tuple{<:Nothing,<:Nothing},K,EQ<:Tuple{Int,Int},
             KBC<:Tuple{<:Tuple{Symbol,Symbol},<:Tuple{Symbol,Symbol}},DO}
@@ -105,12 +105,12 @@ function (itp::ConvolutionInterpolation{T,2,0,TCoefs,Axs,KA,Val{2},
     # Kernel weights per dimension at τ = diff_right (column k ↔ coefficient offset + k)
     wx, wy = _column_weights_per_dim(Val(K), Val(DO), (x_diff_right, y_diff_right))
 
-    # Tensor sum: one product per coefficient
+    # Tensor sum: one product per coefficient, accumulated in the coefficients' own type
     ox = i - itp.eqs[1]
     oy = j - itp.eqs[2]
-    result = zero(T)
+    result = zero(E)
     @inbounds for ky in 1:length(wy)
-        row = zero(T)
+        row = zero(E)
         @simd for kx in 1:length(wx)
             row += itp.coefs[ox + kx, oy + ky] * wx[kx]
         end

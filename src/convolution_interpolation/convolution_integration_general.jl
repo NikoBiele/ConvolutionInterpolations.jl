@@ -18,11 +18,11 @@ See also: _build_region_tails, _anchored_stencil_weights.
 """
 function (itp::ConvolutionInterpolation{T,N,NI,TCoefs,Axs,KA,DT,K,EQ,KBC,
             IntegralOrders{DO},Val{false},DI})(x::Vararg{Number,N}) where
-            {T<:AbstractFloat,N,NI,TCoefs<:AbstractArray{T,N},Axs,KA,DT,K,EQ,KBC,DO,DI}
+            {T<:AbstractFloat,N,NI,E,TCoefs<:AbstractArray{E,N},Axs,KA,DT,K,EQ,KBC,DO,DI}
 
     x = T.(x)
     # cell and position within it, per dimension
-    u = ntuple(d -> (x[d] - itp.knots[d][1]) / itp.h[d] + one(T), N)
+    u = ntuple(d -> (x[d] - itp.x0[d]) / itp.h[d] + one(T), N)
     i = ntuple(d -> clamp(floor(Int, u[d]), itp.eqs[d], size(itp.coefs, d) - itp.eqs[d]), N)
     t = ntuple(d -> u[d] - T(i[d]), N)
 
@@ -179,7 +179,7 @@ function _integral_sum_direct(itp::ConvolutionInterpolation{T,N}, W, i::NTuple{N
     # contribute
     ranges = ntuple(d -> DO[d] < 0 ? (1:(i[d] + eqs[d])) :
                     ((i[d] - eqs[d] + 1):(i[d] + eqs[d])), N)
-    result = zero(T)
+    result = zero(eltype(itp.coefs))    # accumulate in the coefficients' own type
     @inbounds for I in CartesianIndices(ranges)
         p = one(T)
         for d in 1:N

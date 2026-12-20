@@ -26,9 +26,9 @@ See also: `ConvolutionInterpolation`, `_column_weights_per_dim`.
 @inline function (itp::ConvolutionInterpolation{T,N,0,TCoefs,Axs,KA,HigherDimension{N},
                     LowerOrderKernel{K},EQ,KBC,DerivativeOrder{DO},
                     Val{false},
-                    Val{0}})(x::Vararg{Number,N}) where {T<:AbstractFloat,N,
-                    TCoefs<:AbstractArray{T,N},
-                    KA<:NTuple{N,<:Nothing},Axs<:NTuple{N,<:AbstractVector},K,
+                    Val{0}})(x::Vararg{Number,N}) where {T<:AbstractFloat,N,E,
+                    TCoefs<:AbstractArray{E,N},
+                    KA<:NTuple{N,Nothing},Axs<:NTuple{N,AbstractVector},K,
                     EQ<:NTuple{N,Int},
                     KBC<:NTuple{N,Tuple{Symbol,Symbol}},DO}
 
@@ -76,8 +76,8 @@ end
     weights = ntuple(d -> i_floats[d] - T(pos_ids[d]), N)
     
     # Build up: for each "slice" in remaining dimensions, 
-    # accumulate the interpolated result
-    result = zero(T)
+    # accumulate the interpolated result, in the coefficients' own type
+    result = zero(eltype(itp.coefs))
     
     # Iterate over all 2^(N-1) combinations of the last N-1 dimensions
     @inbounds for corner in 0:(2^(N-1) - 1)
@@ -105,9 +105,9 @@ end
 
 function (itp::ConvolutionInterpolation{T,N,0,TCoefs,Axs,KA,HigherDimension{N},
             HigherOrderKernel{K},EQ,KBC,DerivativeOrder{DO},
-                    Val{false},Val{0}})(x::Vararg{Number,N}) where {T<:AbstractFloat,N,
-                    TCoefs<:AbstractArray{T,N},KA<:NTuple{N,<:Nothing},
-                    Axs<:NTuple{N,<:AbstractVector},K,EQ<:NTuple{N,Int},
+                    Val{false},Val{0}})(x::Vararg{Number,N}) where {T<:AbstractFloat,N,E,
+                    TCoefs<:AbstractArray{E,N},KA<:NTuple{N,Nothing},
+                    Axs<:NTuple{N,AbstractVector},K,EQ<:NTuple{N,Int},
                     KBC<:NTuple{N,Tuple{Symbol,Symbol}},DO}
 
     x = T.(x)

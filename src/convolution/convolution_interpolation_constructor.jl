@@ -70,15 +70,17 @@ See also: [`convolution_interpolation`](@ref), [`ConvolutionInterpolation`](@ref
 [`ConvolutionExtrapolation`](@ref).
 """
 function ConvolutionInterpolation(knots::Union{AbstractVector,NTuple{N,AbstractVector}},
-                                  vs::AbstractArray{T,N};
+                                  vs::AbstractArray{E,N};
                                   kernel::Union{Symbol,NTuple{N,Symbol}}=:auto,
                                   bc::Union{Nothing,Symbol,Tuple{Symbol,Symbol},
                                             NTuple{N,Tuple{Symbol,Symbol}}}=nothing,
                                   derivative::Union{Int,NTuple{N,Int}}=0,
                                   lazy::Union{Nothing,Bool}=nothing,
                                   fast::Bool=true,
-                                  period::Union{Nothing,Real,Tuple}=nothing) where {T,N}
+                                  period::Union{Nothing,Real,Tuple}=nothing) where {E,N}
 
+    # the coordinate type: the data's element type, or the type of its components
+    T = _coordinate_type(E)
     # check and normalize inputs
     knots_tuple = knots isa AbstractVector ?
                     (eltype(knots) === T ? knots : T.(knots),) :
@@ -288,15 +290,17 @@ end
 # spacings (the data width by default): the periodic boundary rule copies its ghost values
 # that far, and the interpolant stores it for lazy ghosts and periodic extrapolation.
 function _build_uniform_convolution(knots::NTuple{N,AbstractVector},
-                                    vs::AbstractArray{T,N},
+                                    vs::AbstractArray{E,N},
                                     bc::BCT,
                                     ::Val{KS},
                                     ::Val{LZ},
                                     ::Val{DV},
                                     ::Val{FAST}=Val(true);
                                     periods::NTuple{N,Int}=ntuple(d -> size(vs, d) - 1, N)
-                                    ) where {T,N,BCT<:Tuple,KS,LZ,DV,FAST}
+                                    ) where {E,N,BCT<:Tuple,KS,LZ,DV,FAST}
 
+    # the coordinate type: the data's element type, or the type of its components
+    T = _coordinate_type(E)
     kernel = KS
     derivative = DV
 
@@ -344,12 +348,12 @@ function _build_uniform_convolution(knots::NTuple{N,AbstractVector},
         if FAST && count(<(0), derivative) <= 3
             integral_tails = _build_region_tails(coefs, kernel, derivative, eqs)
         else
-            integral_tails = Vector{Array{T,N}}[]
+            integral_tails = Vector{Array{E,N}}[]
         end
     else
         integral_taylor = ntuple(_ -> Matrix{T}(undef, 0, 0), N)
         integral_entries = ntuple(_ -> Matrix{T}(undef, 0, 0), N)
-        integral_tails = Vector{Array{T,N}}[]
+        integral_tails = Vector{Array{E,N}}[]
     end
 
     # every axis is uniform: no nonuniform data
@@ -360,7 +364,8 @@ function _build_uniform_convolution(knots::NTuple{N,AbstractVector},
                                     typeof(kernels),typeof(eqs),
                                     typeof(bc),typeof(do_type),
                                     typeof(Val{LZ}()),typeof(integral_dimension),
-                                    typeof(domain_size),typeof(nonuniform)}(
+                                    typeof(domain_size),typeof(nonuniform),
+                                    typeof(integral_tails)}(
         coefs, domain_size, knots_new, h, x0, kernel_type, dimension, kernels, eqs,
         bc, do_type, Val{LZ}(), anchor, integral_dimension,
         integral_taylor, integral_entries, integral_tails, nonuniform, periods,
@@ -372,13 +377,15 @@ end
 # so one ghost rule holds on every axis), all :n3, all :a0 or all :a1; the keyword
 # constructor has checked this. Each axis stores what `_axis_stencil` needs in `nonuniform`.
 function _build_nonuniform_convolution(knots::NTuple{N,AbstractVector},
-                                       vs::AbstractArray{T,N},
+                                       vs::AbstractArray{E,N},
                                        bc::BCT,
                                        uniform_dims::NTuple{N,Bool},
                                        ::Val{KS},
                                        ::Val{DV};
                                        weights::NTuple{N,Any} = ntuple(_ -> nothing, N)
-                                       ) where {T,N,BCT<:Tuple,KS,DV}
+                                       ) where {E,N,BCT<:Tuple,KS,DV}
+    # the coordinate type: the data's element type, or the type of its components
+    T = _coordinate_type(E)
     kernel = KS
     derivative = DV
     domain_size = ntuple(d -> size(vs, d), N)
@@ -428,7 +435,7 @@ function _build_nonuniform_convolution(knots::NTuple{N,AbstractVector},
     kernels = NonUniformMixedOrderKernel(Val(KS))
     integral_taylor = ntuple(_ -> Matrix{T}(undef, 0, 0), N)
     integral_entries = ntuple(_ -> Matrix{T}(undef, 0, 0), N)
-    integral_tails = Vector{Array{T,N}}[]
+    integral_tails = Vector{Array{E,N}}[]
     # the period per axis in grid spacings: on a nonuniform grid always the data width
     periods = ntuple(d -> domain_size[d] - 1, N)
 
@@ -437,7 +444,8 @@ function _build_nonuniform_convolution(knots::NTuple{N,AbstractVector},
                                     typeof(kernels),typeof(eqs),
                                     typeof(bc),typeof(do_type),
                                     typeof(Val(false)),typeof(integral_dimension),
-                                    typeof(domain_size),typeof(nonuniform)}(
+                                    typeof(domain_size),typeof(nonuniform),
+                                    typeof(integral_tails)}(
         coefs, domain_size, knots_new, h, x0, kernel_type, dimension, kernels, eqs,
         bc, do_type, Val(false), anchor, integral_dimension,
         integral_taylor, integral_entries, integral_tails, nonuniform, periods,

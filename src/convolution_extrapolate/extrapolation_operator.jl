@@ -67,8 +67,8 @@ end
     itp = etp.itp
     sh = shape(x...)
 
-    # Array case
-    ret = zeros(T, sh)
+    # Array case: the result holds values of the coefficients' element type
+    ret = zeros(eltype(itp.coefs), sh)
     for (i, y) in zip(eachindex(ret), Iterators.product(x...))
         within_bounds = true
         for d in 1:N

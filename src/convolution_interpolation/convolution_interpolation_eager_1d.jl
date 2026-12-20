@@ -19,7 +19,7 @@ See also: ConvolutionInterpolation, _column_rows, _column_weights.
                     LowerOrderKernel{(:a0,)},
                     EQ,KBC,DerivativeOrder{DO},Val{false},
                     Val{0}})(x::Vararg{Number,1}) where
-                    {T<:AbstractFloat,TCoefs<:AbstractArray{T,1},
+                    {T<:AbstractFloat,E,TCoefs<:AbstractArray{E,1},
                     Axs<:Tuple{<:AbstractVector},
                     KA<:Tuple{<:Nothing},EQ<:Tuple{Int},KBC<:Tuple{<:Tuple{Symbol,Symbol}},
                     DO}
@@ -40,7 +40,7 @@ end
                     LowerOrderKernel{(:a1,)},
                     EQ,KBC,DerivativeOrder{DO},Val{false},
                     Val{0}})(x::Vararg{Number,1}) where
-                    {T<:AbstractFloat,TCoefs<:AbstractArray{T,1},
+                    {T<:AbstractFloat,E,TCoefs<:AbstractArray{E,1},
                     Axs<:Tuple{<:AbstractVector},
                     KA<:Tuple{<:Nothing},EQ<:Tuple{Int},KBC<:Tuple{<:Tuple{Symbol,Symbol}},
                     DO}
@@ -56,7 +56,7 @@ end
 @inline function (itp::ConvolutionInterpolation{T,1,0,TCoefs,Axs,KA,Val{1},
                     HigherOrderKernel{K},EQ,KBC,DerivativeOrder{DO},Val{false},
                     Val{0}})(x::Vararg{Number,1}) where
-                    {T<:AbstractFloat,TCoefs<:AbstractArray{T,1},
+                    {T<:AbstractFloat,E,TCoefs<:AbstractArray{E,1},
                     Axs<:Tuple{<:AbstractVector},
                     KA<:Tuple{<:Nothing},K,EQ<:Tuple{Int},
                     KBC<:Tuple{<:Tuple{Symbol,Symbol}},DO}
@@ -73,9 +73,9 @@ end
     rows = _column_rows(Val(K[1]), Val(DO[1]), T)
     w = _column_weights(rows, x_diff_right)
 
-    # One dot product with the coefficients in the stencil
+    # One dot product with the coefficients in the stencil, accumulated in their own type
     offset = i - itp.eqs[1]
-    result = zero(T)
+    result = zero(E)
     @inbounds @simd for k in 1:length(w)
         result += itp.coefs[offset + k] * w[k]
     end

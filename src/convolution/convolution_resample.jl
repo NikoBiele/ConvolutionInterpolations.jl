@@ -185,13 +185,15 @@ end
 
 function convolution_resample(knots_in::NTuple{N,AbstractVector},
                               knots_out::NTuple{N,AbstractVector},
-                              values::AbstractArray{T,N};
+                              values::AbstractArray{E,N};
                               kernel::Union{Symbol,NTuple{N,Symbol}}=:b7,
                               derivative::Union{Int,NTuple{N,Int}}=0,
                               bc::Union{Symbol,Tuple{Symbol,Symbol},
                                         NTuple{N,Tuple{Symbol,Symbol}}}=:detect
-                              ) where {T,N}
+                              ) where {E,N}
 
+    # the coordinate type: the data's element type, or the type of its components
+    T = _coordinate_type(E)
     # check and normalize inputs
     knots_in_tuple = knots_in isa AbstractVector ? (T.(knots_in),) : 
                   knots_in isa NTuple{N,AbstractVector} ? ntuple(d -> T.(knots_in[d]), N) :

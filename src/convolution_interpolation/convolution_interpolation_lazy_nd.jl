@@ -85,8 +85,8 @@ storage, one per task and element type, grown on first use: tasks never share it
 interpolant can be evaluated from several threads at once, and each call overwrites the
 task's previous patch.
 """
-function _lazy_fill_patch(itp::ConvolutionInterpolation{T,N},
-                          pos::NTuple{N,Int}) where {T,N}
+function _lazy_fill_patch(itp::ConvolutionInterpolation{T,N}, pos::NTuple{N,Int},
+                          coefs::AbstractArray{T,N} = itp.coefs) where {T,N}
     n = itp.domain_size                                   # data points per axis
     eqs = itp.eqs                                         # stencil half-width per axis
     ksym = _kernel_sym(itp.kernel_sym)                    # kernel per axis
@@ -120,7 +120,7 @@ function _lazy_fill_patch(itp::ConvolutionInterpolation{T,N},
     # data values: every position of the patch box inside the domain, and along a periodic
     # axis every position of the patch box, read one or more periods inward
     inside = ntuple(d -> _lazy_data_range(periodic[d], lo[d], hi[d], n[d]), Val(N))
-    _lazy_copy_data!(buf, itp.coefs, lo, stride, inside, n, itp.period)
+    _lazy_copy_data!(buf, coefs, lo, stride, inside, n, itp.period)
 
     # ghosts, axis by axis as in eager: pass d fills the stencil positions outside the
     # domain along d
@@ -293,9 +293,9 @@ end
 @inline function (itp::ConvolutionInterpolation{T,N,0,TCoefs,Axs,KA,HigherDimension{N},
                     LowerOrderKernel{K},EQ,KBC,DerivativeOrder{DO},
                     Val{true},
-                    Val{0}})(x::Vararg{Number,N}) where {T<:AbstractFloat,N,
-                    TCoefs<:AbstractArray{T,N},
-                    KA<:NTuple{N,<:Nothing},Axs<:NTuple{N,<:AbstractVector},K,
+                    Val{0}})(x::Vararg{Number,N}) where {T<:AbstractFloat,N,E,
+                    TCoefs<:AbstractArray{E,N},
+                    KA<:NTuple{N,Nothing},Axs<:NTuple{N,AbstractVector},K,
                     EQ<:NTuple{N,Int},KBC<:NTuple{N,Tuple{Symbol,Symbol}},
                     DO}
 
@@ -311,17 +311,18 @@ end
 @inline function (itp::ConvolutionInterpolation{T,N,0,TCoefs,Axs,KA,HigherDimension{N},
                     K,EQ,KBC,DerivativeOrder{DO},
                     Val{true},
-                    Val{0}})(x::Vararg{Number,N}) where {T<:AbstractFloat,N,
-                    TCoefs<:AbstractArray{T,N},
-                    KA<:NTuple{N,<:Nothing},Axs<:NTuple{N,<:AbstractVector},K,
+                    Val{0}})(x::Vararg{Number,N}) where {T<:AbstractFloat,N,E,
+                    TCoefs<:AbstractArray{E,N},
+                    KA<:NTuple{N,Nothing},Axs<:NTuple{N,AbstractVector},K,
                     EQ<:NTuple{N,Int},
                     KBC<:NTuple{N,Tuple{Symbol,Symbol}},DO}
 
     # specialized dispatch for N-dimensional higher-order kernel
     x = T.(x)
 
-    # Compute i_float once per dimension
-    i_floats = ntuple(d -> (x[d] - itp.knots[d][1]) / itp.h[d] + one(T), N)
+    # Compute i_float once per dimension, from the first knot and the spacing as in eager
+    # mode: indexing a knot range is much slower
+    i_floats = ntuple(d -> (x[d] - itp.x0[d]) / itp.h[d] + one(T), N)
 
     # Find knot indices for each dimension
     pos_ids = ntuple(d -> clamp(floor(Int, i_floats[d]), 1, length(itp.knots[d]) - 1), N)
@@ -330,7 +331,7 @@ end
                                                   itp.eqs[d]), N)
 
     # Normalized positions within the cell, τ = diff_right per dimension
-    diff_right = ntuple(d -> one(T) - (x[d] - itp.knots[d][pos_ids[d]]) / itp.h[d], N)
+    diff_right = ntuple(d -> one(T) - (i_floats[d] - T(pos_ids[d])), N)
 
     # Kernel weights per dimension, each with its own kernel and derivative order
     w = _column_weights_per_dim(Val(_kernel_sym(itp.kernel_sym)), Val(DO), diff_right)

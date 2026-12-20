@@ -193,7 +193,7 @@ See also: [`convolution_smooth`](@ref), [`convolution_interpolation`](@ref)
 """
 function convolution_gaussian(knots::AbstractVector, values::AbstractArray{T,1},
                                 B::P) where {T,P}
-    itp = convolution_gaussian_itp((knots,), values, T(B))
+    itp = convolution_gaussian_itp((knots,), values, B)
     return ConvolutionExtrapolation(itp, Throw())
 end
 
@@ -202,7 +202,7 @@ function convolution_gaussian(knots::NTuple{N,AbstractVector}, values::AbstractA
                               B::P; extrap::EXT=Throw()
                               ) where {T,N,P,EXT<:Union{Symbol,AbstractExtrapolation}}
 
-    itp = convolution_gaussian_itp(knots, values, T(B))
+    itp = convolution_gaussian_itp(knots, values, B)
     return ConvolutionExtrapolation(itp, _extrap_type(extrap))
 end
 
@@ -217,7 +217,9 @@ end
 
 # internal function
 function convolution_gaussian_itp(knots::NTuple{N,AbstractVector},
-                                  values::AbstractArray{T,N}, B::P) where {T,N,P}
+                                  values::AbstractArray{E,N}, B::P) where {E,N,P}
+    # the coordinate type: the data's element type, or the type of its components
+    T = _coordinate_type(E)
     uniform_dims = ntuple(d -> is_uniform_grid(knots[d]), N)
     if !all(uniform_dims)
         throw(ArgumentError("Gaussian kernel not supported for non-uniform grids."))
@@ -260,7 +262,7 @@ function convolution_gaussian_itp(knots::NTuple{N,AbstractVector},
     integral_dimension = Val(0)
     integral_taylor = ntuple(_ -> Matrix{T}(undef, 0, 0), N)
     integral_entries = ntuple(_ -> Matrix{T}(undef, 0, 0), N)
-    integral_tails = Vector{Array{T,N}}[]
+    integral_tails = Vector{Array{E,N}}[]
     nonuniform = ntuple(_ -> nothing, N)
     # the period per axis in grid spacings: the Gaussian smoother is not periodic, so the
     # data width
@@ -271,7 +273,8 @@ function convolution_gaussian_itp(knots::NTuple{N,AbstractVector},
                                     typeof(Val{KS}()),typeof(eqs),
                                     typeof(bc),typeof(do_type),
                                     typeof(Val{false}()),typeof(integral_dimension),
-                                    typeof(domain_size),typeof(nonuniform)}(
+                                    typeof(domain_size),typeof(nonuniform),
+                                    typeof(integral_tails)}(
         coefs, domain_size, knots_new, h, x0, kernel_type, dimension, Val{KS}(), eqs,
         bc, do_type, Val{false}(), anchor, integral_dimension,
         integral_taylor, integral_entries, integral_tails, nonuniform, periods,

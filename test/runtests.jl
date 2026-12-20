@@ -45,5 +45,7 @@ include("test_helpers.jl")
     include("test_fit_scattered_support.jl")
     include("test_roughness_isotropic.jl")
     include("test_periodic.jl")
+    include("test_vector_data.jl")
+    include("test_mixed_axes.jl")
     include("test_show.jl")
 end

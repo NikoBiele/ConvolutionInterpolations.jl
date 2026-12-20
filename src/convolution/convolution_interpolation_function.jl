@@ -109,15 +109,17 @@ itp(0.5, 0.5, 0.5, 0.5, 0.5)
 See also: [`ConvolutionInterpolation`](@ref), [`ConvolutionExtrapolation`](@ref).
 """
 function convolution_interpolation(knots::Union{AbstractVector,NTuple{N,AbstractVector}},
-        values::AbstractArray{T,N};
+        values::AbstractArray{E,N};
         kernel::Union{Symbol,NTuple{N,Symbol}}=:auto, fast::Bool=true,
         extrap::Union{Symbol,AbstractExtrapolation}=Throw(),
         bc::Union{Nothing,Symbol,Tuple{Symbol,Symbol},
                   NTuple{N,Tuple{Symbol,Symbol}}}=nothing,
         derivative::Union{Int,NTuple{N,Int}}=0,
         lazy::Union{Nothing,Bool}=nothing,
-        period::Union{Nothing,Real,Tuple}=nothing) where {T,N}
+        period::Union{Nothing,Real,Tuple}=nothing) where {E,N}
 
+    # the coordinate type: the data's element type, or the type of its components
+    T = _coordinate_type(E)
     # check and normalize inputs
     knots_tuple = knots isa AbstractVector ?
                     (eltype(knots) === T ? knots : T.(knots),) :

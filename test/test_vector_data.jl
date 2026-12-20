@@ -124,6 +124,7 @@ end
     @testset "lazy boundary cells" begin
         println("    - lazy ghost values per component, against scalar lazy and eager...")
         cases = ((1, :b7, 101), (1, :a3, 101), (2, :b7, 41), (3, :b5, 21), (4, :a3, 13))
+        worst = 0.0
         for (N, kernel, n) in cases, bc in (:detect, :poly, :periodic)
             knots = ntuple(_ -> range(-1.0, 1.0, length = n), N)
             comps = vector_fields(knots)
@@ -135,11 +136,15 @@ end
             for corner in (-0.9993, 0.9993)
                 point = ntuple(_ -> corner, N)
                 value = lazy(point...)
-                # each component runs the scalar patch code: identical values
-                @test all(value[m] == lazy_scalars[m](point...) for m in 1:3)
+                scalar_values = map(s -> s(point...), lazy_scalars)
+                # each component has the ghost values of its scalar interpolant; the sum
+                # over the stencil may run in another order, so they agree to rounding
+                @test components_agree(value, scalar_values, 16 * eps())
+                worst = max(worst, maximum(abs(value[m] - scalar_values[m]) for m in 1:3))
                 @test components_agree(value, Tuple(eager(point...)), 1e-11)
             end
         end
+        println("      largest difference to the scalar lazy interpolants: $worst")
     end
 
     @testset "antiderivatives" begin

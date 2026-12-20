@@ -475,11 +475,36 @@ function _dual_refine(sys, K_fac, x::Vector{F}, q::Int,
     return x_best, iterations, resid_best
 end
 
-"""Exact fit on a uniform grid by the dual system: the interior grid values that reproduce
-`f` at `pts` with the least roughness of order `q`, the grid the sparse solvers find, and
-the largest data misfit (`Inf` if the dense system is singular)."""
-function _scattered_dual(pts::AbstractMatrix{F}, f::Vector{F}, kernels::NTuple{D,Symbol},
-                         axes::NTuple{D,<:AbstractRange}, q::Int, verbose::Bool) where {F,D}
+"""The grid of the dual solver for one data vector `f`, on the factorized dense system:
+the surrogate fit and, from 2D, its refinement on the true penalty of order `q`, whose
+Gram matrices per axis are `grams`. Returns the grid, its largest data misfit (`Inf` if
+it is not finite), the iterations of the refinement and its relative residual."""
+function _dual_fit_vector(sys, K_fac, f::Vector{F}, q::Int,
+                          grams::NTuple{D,Vector{Matrix{F}}}, verbose::Bool) where {F,D}
+    c = _dual_onto_data(sys, K_fac, zeros(F, size(sys.A, 2)), f)   # the surrogate fit
+    iterations = 0
+    resid = zero(F)
+    # in 1D the surrogate is the true penalty
+    if D > 1
+        c, iterations, resid = _dual_refine(sys, K_fac, c, q, grams, verbose)
+        c = _dual_onto_data(sys, K_fac, c, f)             # back on the data to rounding
+    end
+    viol = maximum(abs, sys.A * c .- f)
+    if !isfinite(viol)
+        viol = F(Inf)
+    end
+    return c, viol, iterations, resid
+end
+
+"""Exact fit on a uniform grid by the dual system, for every data vector in `fs`: the
+interior grid values that reproduce the data vector at `pts` with the least roughness of
+order `q`, the grid the sparse solvers find, and the largest data misfit (`Inf` if the
+dense system is singular), as `(cs, viols)`. The dense system depends on the points alone,
+so it is assembled and factorized once; every data vector then has its own surrogate fit
+and refinement."""
+function _scattered_dual(pts::AbstractMatrix{F}, fs::Vector{Vector{F}},
+                         kernels::NTuple{D,Symbol}, axes::NTuple{D,<:AbstractRange},
+                         q::Int, verbose::Bool) where {F,D}
     # collocation on the interior unknowns: built with one column per data point, then
     # also stored with one row per data point
     At = _scattered_interior_collocation(pts, kernels, axes)
@@ -515,32 +540,28 @@ function _scattered_dual(pts::AbstractMatrix{F}, f::Vector{F}, kernels::NTuple{D
            # modes to grid, as a right factor
            Vt = ntuple(d -> Matrix(transpose(modes[d].V)), D),
            U = U, w_inv = _dual_inverse_weights(w, ratio), n_int = n_int)
+    M = length(fs)
     K_fac = _dual_factorize(sys, F)
     if K_fac === nothing
-        return zeros(F, n), F(Inf)
+        return [zeros(F, n) for _ in 1:M], fill(F(Inf), M)
     end
 
-    c = _dual_onto_data(sys, K_fac, zeros(F, n), f)       # the surrogate fit
-    iterations = 0
-    resid = zero(F)
-    # in 1D the surrogate is the true penalty
-    if D > 1
-        grams = ntuple(d -> modes[d].G, D)
-        c, iterations, resid = _dual_refine(sys, K_fac, c, q, grams, verbose)
-        c = _dual_onto_data(sys, K_fac, c, f)             # back on the data to rounding
+    grams = ntuple(d -> modes[d].G, D)
+    cs    = Vector{Vector{F}}(undef, M)
+    viols = Vector{F}(undef, M)
+    for m in 1:M
+        _scattered_announce(m, M, verbose)
+        cs[m], viols[m], iterations, resid = _dual_fit_vector(sys, K_fac, fs[m], q, grams,
+                                                              verbose)
+        verbose && println("  fit_scattered dual: $(Np - n_tail) dual unknowns for $n " *
+                           "grid unknowns, $iterations iterations, relative residual " *
+                           "$resid, constraint violation $(viols[m])")
+        if resid > F(_DUAL_CG_LOOSE)
+            @warn "fit_scattered (:exact, solver = :dual): the iteration on the " *
+                  "roughness measure stopped at a relative residual of $resid. The " *
+                  "result reproduces the data, but it is not the smoothest such grid; " *
+                  "solver = :cholesky finds that one."
+        end
     end
-    viol = maximum(abs, A * c .- f)
-    if !isfinite(viol)
-        viol = F(Inf)
-    end
-    verbose && println("  fit_scattered dual: $(Np - n_tail) dual unknowns for $n grid " *
-                       "unknowns, $iterations iterations, relative residual $resid, " *
-                       "constraint violation $viol")
-    if resid > F(_DUAL_CG_LOOSE)
-        @warn "fit_scattered (:exact, solver = :dual): the iteration on the roughness " *
-              "measure stopped at a relative residual of $resid. The result reproduces " *
-              "the data, but it is not the smoothest such grid; solver = :cholesky finds " *
-              "that one."
-    end
-    return c, viol
+    return cs, viols
 end

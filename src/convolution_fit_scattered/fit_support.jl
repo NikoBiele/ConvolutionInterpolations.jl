@@ -372,12 +372,12 @@ function _check_support_groups(pts::AbstractMatrix, A::SparseMatrixCSC,
 end
 
 """
-    _scattered_exact_support(pts, f, kernels, axes, qv, margin, W, iters, tol, verbose)
+    _scattered_exact_support(pts, fs, kernels, axes, qv, margin, W, iters, tol, verbose)
 
-Exact fit with `support = :data` on a uniform grid: the `:cholesky` fit with the knots
-near the data as its only unknowns (`_scattered_support`). Returns the fitted interior
-values, with `NaN` at the knots outside the support, and the largest data misfit,
-`(c, viol)`.
+Exact fit with `support = :data` on a uniform grid, for every data vector in `fs`: the
+`:cholesky` fit with the knots near the data as its only unknowns (`_scattered_support`).
+Returns the fitted interior values of each data vector, with `NaN` at the knots outside
+the support, and its largest data misfit, `(cs, viols)`.
 
 Unknowns far from every data point are held by the roughness penalty alone, and on data
 that leave much of their bounding box empty they make the normal matrix lose positive
@@ -392,8 +392,11 @@ Data in separate regions give a support in separate parts, each fitted from its 
 points. Before the solve every part is checked to be determined by them
 (`_check_support_groups`), and an `ArgumentError` is thrown for one that is not: a region
 with too few points, or with points on a line or a plane.
+
+The support, the operators and the factorization depend on the points alone, so they are
+the same for every data vector and are formed once.
 """
-function _scattered_exact_support(pts::AbstractMatrix{F}, f::Vector{F},
+function _scattered_exact_support(pts::AbstractMatrix{F}, fs::Vector{Vector{F}},
                                   kernels::NTuple{D,Symbol},
                                   axes::NTuple{D,<:AbstractRange}, qv::NTuple{D,Int},
                                   margin::Real, W::F, iters::Int, tol::F,
@@ -401,7 +404,7 @@ function _scattered_exact_support(pts::AbstractMatrix{F}, f::Vector{F},
     At = _scattered_interior_collocation(pts, kernels, axes)
     keep = _scattered_support(pts, kernels, axes, margin, At)
     if all(keep)
-        return _scattered_exact_cholesky(pts, f, kernels, axes, qv, W, iters, tol,
+        return _scattered_exact_cholesky(pts, fs, kernels, axes, qv, W, iters, tol,
                                          verbose)
     end
     idx = findall(keep)
@@ -418,7 +421,7 @@ function _scattered_exact_support(pts::AbstractMatrix{F}, f::Vector{F},
     # every separate part of the support must be determined by its own data points
     _check_support_groups(pts, A, R, q)
 
-    result = _scattered_auglag_normal(A, f, R' * R, W, iters, tol, verbose)
+    result = _scattered_auglag_normal(A, fs, R' * R, W, iters, tol, verbose)
     if result === nothing
         qr_bytes = (size(A, 1) + size(R, 1)) * size(A, 2) * sizeof(F)
         if qr_bytes > _EXACT_QR_FALLBACK_BYTES
@@ -432,11 +435,15 @@ function _scattered_exact_support(pts::AbstractMatrix{F}, f::Vector{F},
               "numerically positive definite on the support ($(size(A, 2)) unknowns " *
               "for $(size(A, 1)) points); falling back to the sparse QR. A smaller " *
               "gridsize/oversample avoids this."
-        result = _scattered_auglag(A, f, R, W, iters, tol, verbose, Val(:qr))
+        result = _scattered_auglag(A, fs, R, W, iters, tol, verbose, Val(:qr))
     end
-    c_support, viol = result
+    cs_support, viols = result
 
-    c = fill(F(NaN), length(keep))
-    c[idx] = c_support
-    return c, viol
+    # the grid of each data vector: its values on the support, NaN at every other knot
+    cs = Vector{Vector{F}}(undef, length(fs))
+    for m in eachindex(fs)
+        cs[m] = fill(F(NaN), length(keep))
+        cs[m][idx] = cs_support[m]
+    end
+    return cs, viols
 end

@@ -1,6 +1,11 @@
 # =============================================================================
 # mode = :exact: the sparse solvers (:cholesky and :qr)
 # =============================================================================
+#
+# The solvers take a list of data vectors at the same points, one per component of the
+# data, and return one grid per data vector. The operators and the factorization depend
+# on the points alone, so they are formed once. Every data vector then has its own
+# multiplier iteration, the one a fit of that vector alone would run.
 
 """Sparse least-squares factorization: SPQR for Float64, dense QR otherwise."""
 _scattered_lsq_factorize(K::SparseMatrixCSC{Float64}) = qr(K)
@@ -20,19 +25,21 @@ function _scattered_spd_factorize(H::SparseMatrixCSC{F}) where {F}
     return cholesky!(Symmetric(Hd))
 end
 
-"""Augmented Lagrangian for  min ||R c||^2  s.t.  A c = f  (or its
-least-squares limit when the constraints are infeasible). One factorization,
-few multiplier iterations; early exit when the violation stops contracting.
-QR-based multiplier iteration: each step solves the least-squares problem
-min ||sqrt(W)(A c - g)||^2 + ||R c||^2 with g = f - lam/W, factored once as
-qr([sqrt(W) A; R]). No normal equations are formed, so the roundoff floor
-scales with cond(K) rather than cond(K)^2."""
-function _scattered_auglag(A::SparseMatrixCSC{F}, f::Vector{F},
-                           R::SparseMatrixCSC{F}, W::F, iters::Int, tol::F,
-                           verbose::Bool, ::Val{:qr}) where {F}
+"""Print which data vector the iterations that follow belong to, when there are several."""
+function _scattered_announce(m::Int, M::Int, verbose::Bool)
+    if verbose && M > 1
+        println("  fit_scattered component $m of $M")
+    end
+    return nothing
+end
+
+"""Multiplier iteration of the QR solver for one data vector `f`, on the factorization
+`fac` of `[sqrt(W) A; R]`, where `R` has `mR` rows: each step solves the least-squares
+problem min ||sqrt(W)(A c - g)||^2 + ||R c||^2 with g = f - lam/W. Stops early when the
+violation stops contracting. Returns `(c, viol)`."""
+function _scattered_iterate_qr(fac, A::SparseMatrixCSC{F}, f::Vector{F}, mR::Int, W::F,
+                               iters::Int, tol::F, verbose::Bool) where {F}
     sqW = sqrt(W)
-    fac = _scattered_lsq_factorize([sqW * A; R])
-    mR  = size(R, 1)
     lam = zeros(F, size(A, 1))
     c   = zeros(F, size(A, 2))
     viol = F(Inf); prev = F(Inf)
@@ -47,6 +54,27 @@ function _scattered_auglag(A::SparseMatrixCSC{F}, f::Vector{F},
         lam .+= W .* r
     end
     return c, viol
+end
+
+"""Augmented Lagrangian for  min ||R c||^2  s.t.  A c = f  (or its
+least-squares limit when the constraints are infeasible), for every data vector `f` in
+`fs`. One factorization for all of them, few multiplier iterations each.
+QR-based multiplier iteration: the system is factored once as qr([sqrt(W) A; R]). No
+normal equations are formed, so the roundoff floor scales with cond(K) rather than
+cond(K)^2. Returns `(cs, viols)`: one grid and one largest data misfit per data vector."""
+function _scattered_auglag(A::SparseMatrixCSC{F}, fs::Vector{Vector{F}},
+                           R::SparseMatrixCSC{F}, W::F, iters::Int, tol::F,
+                           verbose::Bool, ::Val{:qr}) where {F}
+    fac = _scattered_lsq_factorize([sqrt(W) * A; R])
+    mR  = size(R, 1)
+    M   = length(fs)
+    cs    = Vector{Vector{F}}(undef, M)
+    viols = Vector{F}(undef, M)
+    for m in 1:M
+        _scattered_announce(m, M, verbose)
+        cs[m], viols[m] = _scattered_iterate_qr(fac, A, fs[m], mR, W, iters, tol, verbose)
+    end
+    return cs, viols
 end
 
 # largest sparse-QR fallback of :cholesky, estimated as rows x unknowns x 8 bytes
@@ -84,10 +112,32 @@ function _scattered_normal_parts(pts::AbstractMatrix{F}, kernels::NTuple{D,Symbo
     return A, R' * R
 end
 
+"""Multiplier iteration of the Cholesky solver for one data vector `f`, on the
+factorization `fac` of the normal matrix `W A'A + P` equilibrated by the diagonal scaling
+`d`. Stops early when the violation stops contracting. Returns `(c, viol)`."""
+function _scattered_iterate_normal(fac, d::Vector{F}, A::SparseMatrixCSC{F}, f::Vector{F},
+                                   W::F, iters::Int, tol::F, verbose::Bool) where {F}
+    lam = zeros(F, size(A, 1))
+    c   = zeros(F, size(A, 2))
+    viol = F(Inf); prev = F(Inf)
+    for it in 1:iters
+        rhs = A' * (W .* f .- lam)
+        c = d .* (fac \ (d .* rhs))
+        r = A * c - f
+        viol = maximum(abs, r)
+        verbose && println("  fit_scattered iter $it: constraint violation $viol")
+        (viol < tol || viol > F(0.5) * prev) && break
+        prev = viol
+        lam .+= W .* r
+    end
+    return c, viol
+end
+
 """Cholesky-based multiplier iteration on the normal equations `W A'A + P`, with `P` the
-roughness penalty on the unknowns of `A`. Returns `(c, viol)`, or `nothing` if the normal
-matrix is not numerically positive definite."""
-function _scattered_auglag_normal(A::SparseMatrixCSC{F}, f::Vector{F},
+roughness penalty on the unknowns of `A`, for every data vector in `fs`: the normal matrix
+is factorized once. Returns `(cs, viols)`, one grid and one largest data misfit per data
+vector, or `nothing` if the normal matrix is not numerically positive definite."""
+function _scattered_auglag_normal(A::SparseMatrixCSC{F}, fs::Vector{Vector{F}},
                                   P::SparseMatrixCSC{F}, W::F, iters::Int, tol::F,
                                   verbose::Bool) where {F}
     H = A' * A
@@ -117,35 +167,31 @@ function _scattered_auglag_normal(A::SparseMatrixCSC{F}, f::Vector{F},
     if fac === nothing
         return nothing
     end
-    lam = zeros(F, size(A, 1))
-    c   = zeros(F, size(A, 2))
-    viol = F(Inf); prev = F(Inf)
-    for it in 1:iters
-        rhs = A' * (W .* f .- lam)
-        c = d .* (fac \ (d .* rhs))
-        r = A * c - f
-        viol = maximum(abs, r)
-        verbose && println("  fit_scattered iter $it: constraint violation $viol")
-        (viol < tol || viol > F(0.5) * prev) && break
-        prev = viol
-        lam .+= W .* r
+    M = length(fs)
+    cs    = Vector{Vector{F}}(undef, M)
+    viols = Vector{F}(undef, M)
+    for m in 1:M
+        _scattered_announce(m, M, verbose)
+        cs[m], viols[m] = _scattered_iterate_normal(fac, d, A, fs[m], W, iters, tol,
+                                                    verbose)
     end
-    return c, viol
+    return cs, viols
 end
 
-"""Exact fit by the `:cholesky` solver on the given axes: the multiplier iteration on the
-normal equations, and the fitted interior values with the largest data misfit, `(c, viol)`.
-If the normal matrix has lost positive definiteness numerically (large grids with few data
-rows), the fit falls back to the sparse QR of the stacked least-squares system, which does
-not square the condition number. Its memory grows as rows x unknowns, so it is the fallback
-only while that stays small, and an error otherwise. The roughness operator that the QR
-needs is built only then."""
-function _scattered_exact_cholesky(pts::AbstractMatrix{F}, f::Vector{F},
+"""Exact fit by the `:cholesky` solver on the given axes, for every data vector in `fs`:
+the multiplier iteration on the normal equations, and the fitted interior values with the
+largest data misfit of each data vector, `(cs, viols)`. If the normal matrix has lost
+positive definiteness numerically (large grids with few data rows), the fit falls back to
+the sparse QR of the stacked least-squares system, which does not square the condition
+number. Its memory grows as rows x unknowns, so it is the fallback only while that stays
+small, and an error otherwise. The roughness operator that the QR needs is built only
+then."""
+function _scattered_exact_cholesky(pts::AbstractMatrix{F}, fs::Vector{Vector{F}},
                                    kernels::NTuple{D,Symbol},
                                    axes::NTuple{D,<:AbstractVector}, qv::NTuple{D,Int},
                                    W::F, iters::Int, tol::F, verbose::Bool) where {F,D}
     A, P = _scattered_normal_parts(pts, kernels, axes, qv)
-    result = _scattered_auglag_normal(A, f, P, W, iters, tol, verbose)
+    result = _scattered_auglag_normal(A, fs, P, W, iters, tol, verbose)
     if result !== nothing
         return result
     end
@@ -170,5 +216,5 @@ function _scattered_exact_cholesky(pts::AbstractMatrix{F}, f::Vector{F},
     @warn "fit_scattered (:exact): the normal equations are not numerically positive " *
           "definite on this grid ($(size(A, 2)) unknowns for $(size(A, 1)) points); " *
           "falling back to solver = :qr. $remedy to avoid this."
-    return _scattered_auglag(A, f, R, W, iters, tol, verbose, Val(:qr))
+    return _scattered_auglag(A, fs, R, W, iters, tol, verbose, Val(:qr))
 end

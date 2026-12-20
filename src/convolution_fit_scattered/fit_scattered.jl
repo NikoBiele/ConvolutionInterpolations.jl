@@ -31,7 +31,13 @@ Two modes:
 
 # Arguments
 - `points::AbstractMatrix`: `D x Np` matrix; each column is one data point.
-- `values::AbstractVector`: `Np` data values.
+- `values::AbstractVector`: `Np` data values. The values are numbers or, with
+  `mode = :exact`, static vectors or matrices of numbers (`SVector`, `SMatrix` from
+  StaticArrays.jl): a vector field sampled at the points. Every component is then fitted
+  exactly as its own values would be, on the same grid, and the components share the
+  factorization, which depends on the points alone. With the sparse solvers the fit costs
+  little more than that of one component; with `:dual` each component adds its own
+  iteration.
 
 # Keyword Arguments
 - `kernel::Union{Symbol,NTuple{D,Symbol}}=:auto`: on a uniform grid any kernel
@@ -207,11 +213,13 @@ Two modes:
 
 # Returns
 `(knots, vals, third)`: the tuple of interior knot axes (ranges for a uniform
-grid, vectors otherwise), the array of fitted interior grid values, and
+grid, vectors otherwise), the array of fitted interior grid values, in the
+element type of the data (static vectors or matrices for such values), and
 - for `:smooth`, `(lambda = λ, noise = σ)`: the smoothing parameter used and
   the estimated standard deviation of the data about the fit,
   `√(‖A c − f‖² / (n − edf))` with `edf` the fit's effective degrees of freedom;
-- for `:exact`, `viol`: the final maximum constraint violation.
+- for `:exact`, `viol`: the final maximum constraint violation, for values with
+  components the largest over the components.
 
 Construct an interpolant with
 `convolution_interpolation(knots, vals; kernel, bc=:poly, ...)`, or use
@@ -332,7 +340,17 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
     end
     nonuniform = grid !== :uniform
 
-    F = float(promote_type(eltype(points), eltype(values)))
+    # the scalar type of the values: their own for numbers, that of the components for
+    # static arrays; every other element type is refused here
+    E = eltype(values)
+    F = float(promote_type(eltype(points), _coordinate_type(E)))
+    if mode === :smooth && !(E <: Number)
+        throw(ArgumentError("values with components (static vectors or matrices) are " *
+                            "fitted with mode = :exact only, where the components share " *
+                            "one factorization; got mode = :smooth, whose smoothing is " *
+                            "chosen for one data vector. Pass mode = :exact, or fit " *
+                            "each component on its own."))
+    end
     # Solve eltype: Float16/Float32 are promoted to Float64 internally: the
     # penalty-weighted system spans ~W in scale, which single precision cannot
     # factor reliably (and the result's accuracy is data-limited anyway).
@@ -340,7 +358,10 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
     # via the dense generic path (:exact; :smooth always solves in Float64).
     Fs = F <: Union{Float16,Float32} ? Float64 : F
     pts = Fs.(points)
-    f   = Fs.(values)
+    # one data vector per component of the values (fit_components.jl); the smoothing fit
+    # has a single one
+    fs = _scattered_data_vectors(Fs, values)
+    f  = fs[1]
 
     # ---- kernels, ghost stencils, roughness orders ----------------------------
     kernel = kernel === :auto ? _default_scattered_kernel(D, mode, nonuniform) : kernel
@@ -469,6 +490,8 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
         solver_used = solver
     end
 
+    # the solvers take every data vector at once and share their factorization between
+    # them
     if solver_used === :dual
         # dense system in the data points (fit_dual.jl): the grid of the sparse solvers,
         # found by an iteration whose cost follows the point count and not the grid
@@ -478,7 +501,7 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
         Fs === Float64 ||
             throw(ArgumentError("solver = :dual solves in Float64; use :cholesky for $Fs " *
                                 "data."))
-        c_int, viol = _scattered_dual(pts, f, kernels, axes, q_iso, verbose)
+        cs, viols = _scattered_dual(pts, fs, kernels, axes, q_iso, verbose)
     elseif solver_used === :cholesky
         # sparse normal equations on the interior unknowns (fit_exact.jl), with
         # the isotropic H^q seminorm: in 1D the axis-wise differences, from 2D up every
@@ -486,43 +509,57 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
         # loosely
         if support === :data
             # the knots near the data as the only unknowns (fit_support.jl)
-            c_int, viol = _scattered_exact_support(pts, f, kernels, axes, qv, margin,
-                                                   Fs(W), iters, Fs(tol), verbose)
+            cs, viols = _scattered_exact_support(pts, fs, kernels, axes, qv, margin,
+                                                 Fs(W), iters, Fs(tol), verbose)
         else
-            c_int, viol = _scattered_exact_cholesky(pts, f, kernels, axes, qv, Fs(W),
-                                                    iters, Fs(tol), verbose)
+            cs, viols = _scattered_exact_cholesky(pts, fs, kernels, axes, qv, Fs(W),
+                                                  iters, Fs(tol), verbose)
         end
     else
         # solver = :qr: the stacked least-squares system on the interior unknowns, with
         # the same seminorm
         A_eff, R_eff = _scattered_operators(pts, kernels, axes, qv; isotropic = true)
-        c_int, viol = _scattered_auglag(A_eff, f, R_eff, Fs(W), iters, Fs(tol), verbose,
-                                        Val(:qr))
+        cs, viols = _scattered_auglag(A_eff, fs, R_eff, Fs(W), iters, Fs(tol), verbose,
+                                      Val(:qr))
     end
 
-    if viol > max(Fs(tol), sqrt(eps(Fs))) * max(one(Fs), maximum(abs, f))
-        if solver_used === :dual
-            @warn "fit_scattered (:exact, solver = :dual): constraint violation $viol " *
-                  "did not reach machine precision, so the result does not reproduce the " *
-                  "data. The dense system in the data points is singular or " *
-                  "ill-conditioned: the data may contain duplicated or nearly coincident " *
-                  "points, or the grid may be too fine for this solver (try a smaller " *
-                  "gridsize/oversample, or solver = :cholesky)."
-        else
-            hint = nonuniform ? "" :
-                   " If the points are clustered, `grid = :adaptive` places the knots " *
-                   "where the points are, so that each point gets its own knot spacing."
-            @warn "fit_scattered (:exact): constraint violation $viol did not reach " *
-                  "machine precision. The system may be overdetermined for this grid " *
-                  "(try a larger gridsize/oversample) or the data may contain " *
-                  "duplicated points with conflicting values. Result is the " *
-                  "least-squares fit." * hint
+    # every data vector is held to its own magnitude
+    for m in eachindex(fs)
+        viol_m = viols[m]
+        if viol_m > max(Fs(tol), sqrt(eps(Fs))) * max(one(Fs), maximum(abs, fs[m]))
+            which = ""
+            if length(fs) > 1
+                which = " of component $m"
+            end
+            if solver_used === :dual
+                @warn "fit_scattered (:exact, solver = :dual): constraint violation " *
+                      "$viol_m$which did not reach machine precision, so the result " *
+                      "does not reproduce the data. The dense system in the data points " *
+                      "is singular or ill-conditioned: the data may contain duplicated " *
+                      "or nearly coincident points, or the grid may be too fine for " *
+                      "this solver (try a smaller gridsize/oversample, or " *
+                      "solver = :cholesky)."
+            else
+                hint = ""
+                if !nonuniform
+                    hint = " If the points are clustered, `grid = :adaptive` places " *
+                           "the knots where the points are, so that each point gets " *
+                           "its own knot spacing."
+                end
+                @warn "fit_scattered (:exact): constraint violation $viol_m$which did " *
+                      "not reach machine precision. The system may be overdetermined " *
+                      "for this grid (try a larger gridsize/oversample) or the data " *
+                      "may contain duplicated points with conflicting values. Result " *
+                      "is the least-squares fit." * hint
+            end
         end
     end
 
-    vals_grid = F === Fs ? reshape(c_int, n_int) : F.(reshape(c_int, n_int))
+    # the grid in the element type of the data, its components joined (fit_components.jl)
+    vals_grid = _scattered_grid_values(E, F, cs, n_int)
     knots = F === Fs ? axes : ntuple(d -> F.(axes[d]), D)
-    return knots, vals_grid, F(viol)
+    # the largest violation over the data vectors
+    return knots, vals_grid, F(maximum(viols))
 end
 
 """
@@ -548,6 +585,13 @@ A nonuniform grid gives a nonuniform interpolant (`:b5` by default for
 `:smooth` in 1-3D and for `:exact` in 1D, `:n3` otherwise; see
 `fit_scattered`): no antiderivatives (`derivative = -1`) and no lazy ghosts.
 
+The values may be static vectors or matrices (`SVector`, `SMatrix` from
+StaticArrays.jl), a vector field at the points. They need `mode = :exact`, and
+the interpolant then returns that type. On a uniform grid it can be passed to
+`convolution_jacobian`, `convolution_divergence` and `convolution_curl`; the
+default kernels of the exact fit from 2D have a first derivative only, so
+`convolution_laplacian` needs a `:b` kernel passed as `kernel`.
+
 ```julia
 # 500 scattered points in 2D, one per column
 pts = rand(2, 500)
@@ -567,6 +611,17 @@ itp_x(0.4, 0.6)
 
 # knots follow the point density
 itp_a = convolution_interpolation(pts, vals; mode = :exact, grid = :adaptive)
+
+# a vector field at the points: a rotation about the origin, one static vector per point
+using StaticArrays
+field = [SVector(p[2], -p[1]) for p in eachcol(pts)]
+# all components are fitted at once; values with components need mode = :exact
+itp_v = convolution_interpolation(pts, field; mode = :exact)
+# the interpolant returns a static vector
+itp_v(0.4, 0.6)
+# the curl of the fitted field, as a function; the exact curl of this field is -2
+curl = convolution_curl(itp_v)
+curl(0.4, 0.6)
 ```
 """
 function convolution_interpolation(points::AbstractMatrix, values::AbstractVector;
@@ -593,7 +648,7 @@ function convolution_interpolation(points::AbstractMatrix, values::AbstractVecto
                                    iters, tol, verbose)
     # an antiderivative sums over every knot, so it cannot be formed from a grid that the
     # support left partly empty
-    if any(<(0), derivative) && any(isnan, vals)
+    if any(<(0), derivative) && _scattered_has_nan(vals)
         throw(ArgumentError("antiderivatives (derivative < 0) are not available for a " *
                             "fit with support = :data that left knots out: the " *
                             "interpolant is not defined there. Use support = :box."))

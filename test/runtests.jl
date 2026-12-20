@@ -51,5 +51,6 @@ include("test_helpers.jl")
     include("test_reuse.jl")
     include("test_calculus.jl")
     include("test_forwarddiff.jl")
+    include("test_chainrules.jl")
     include("test_show.jl")
 end

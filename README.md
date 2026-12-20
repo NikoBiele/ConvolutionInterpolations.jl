@@ -13,6 +13,9 @@ ConvolutionInterpolations.jl interpolates data by convolution with a piecewise-p
 - **High-order derivatives**: up to 5th order on uniform grids and up to 11th order on nonuniform grids (≥ 2nd order convergence)
 - **Repeated integrals up to 8th order** on uniform grids, mixed per axis with derivatives, from the same samples
 - **Scattered data**: smoothing fits with automatically chosen smoothing, or exact interpolation, with derivatives and integrals
+- **Vector fields**: static vectors or matrices as values, on grids and from scattered points
+- **Vector calculus**: gradient, Hessian, Laplacian, Jacobian, divergence and curl of the interpolant
+- **Automatic differentiation**: ForwardDiff and ChainRules rules that read the analytic derivatives
 - **Gaussian smoothing** of noisy gridded data and **grid-to-grid resampling**
 
 ## Documentation
@@ -52,7 +55,7 @@ Ten correct digits from fifty samples per period, and the error keeps falling as
 
 ## The interface at a glance
 
-Every capability is a keyword of `convolution_interpolation`, or one of four companion functions. Each call below is complete:
+Every capability is a keyword of `convolution_interpolation`, or one of a few companion functions. Each call below is complete:
 
 ```julia
 using ConvolutionInterpolations
@@ -92,7 +95,43 @@ knots, grid, info = fit_scattered(pts, vals)              # the fitted grid itse
 exact = convolution_interpolation(pts, vals; mode = :exact)   # for trusted data: passes through every point
 ```
 
-The docstrings (`?convolution_interpolation`, `?fit_scattered`, `?convolution_smooth`, `?convolution_resample`, `?convolution_gaussian`) describe every keyword; the [concept pages](https://convinterp.org) show each capability worked through.
+The docstrings (`?convolution_interpolation`, `?fit_scattered`, `?convolution_smooth`, `?convolution_resample`, `?convolution_gaussian`, and `?convolution_gradient` with the other calculus operators) describe every keyword; the [concept pages](https://convinterp.org) show each capability worked through.
+
+## Vector fields, calculus and automatic differentiation
+
+The values may be static vectors or matrices from StaticArrays.jl. The interpolant then returns that type, and every component is interpolated exactly as its own array would be. On a uniform grid the derivatives of an interpolant are available as operators that share its coefficients, and the same derivatives answer ForwardDiff and ChainRules, so an interpolant can sit inside code that is differentiated automatically:
+
+```julia
+using ConvolutionInterpolations, StaticArrays, ForwardDiff
+
+xs = range(-1, 1, length = 101)                           # a uniform axis
+f = [exp(-x^2 - y^2) for x in xs, y in xs]                # a scalar field on the 2D grid
+v = [SVector(-y, x) for x in xs, y in xs]                 # a vector field: one static vector per grid point
+
+itp = convolution_interpolation((xs, xs), f)              # the scalar interpolant
+vtp = convolution_interpolation((xs, xs), v)              # the vector interpolant, which returns an SVector
+vtp(0.3, 0.2)                                             # close to (-0.2, 0.3)
+
+grad = convolution_gradient(itp)                          # the gradient of the interpolant, as a function
+grad(0.3, 0.2)                                            # an SVector of the two partial derivatives
+convolution_hessian(itp)(0.3, 0.2)                        # the 2 × 2 matrix of second derivatives
+convolution_laplacian(itp)(0.3, 0.2)                      # its trace
+convolution_jacobian(vtp)(0.3, 0.2)                       # a 2 × 2 matrix, one row per component
+convolution_divergence(vtp)(0.3, 0.2)                     # 0 for this rotation
+convolution_curl(vtp)(0.3, 0.2)                           # 2 for this rotation: the scalar curl in 2D
+
+d2 = convolution_interpolation(itp; derivative = (2, 0))  # another derivative order, on the same coefficients
+
+pts = rand(2, 500)                                        # scattered points, one per column
+w = [SVector(-p[2], p[1]) for p in eachcol(pts)]          # the same vector field at the points
+wtp = convolution_interpolation(pts, w; mode = :exact)    # all components fitted at once
+convolution_curl(wtp)(0.4, 0.6)                           # close to 2
+
+ForwardDiff.gradient(p -> itp(p[1], p[2]), [0.3, 0.2])    # the same numbers as grad(0.3, 0.2)
+ForwardDiff.derivative(t -> itp(t, 2t), 0.1)              # the interpolant inside differentiated code
+```
+
+The operators and the automatic-differentiation rules need a uniform grid and a kernel with the derivative; Hessian and Laplacian need a `b` kernel. Outside the grid, automatic differentiation returns the derivative of the extrapolated function, while the operators apply the extrapolation rule to each derivative. Automatic differentiation is with respect to the coordinates: derivatives with respect to the data are not implemented yet, and Zygote reports them as `nothing`. Scattered vector fields need `mode = :exact`.
 
 ## Kernels
 
@@ -136,6 +175,7 @@ On a nonuniform grid the `b` kernels reproduce their full degree `p`, so derivat
 - **`:b7` is the all-round choice**: the default in 1D and 2D, high order on uniform and nonuniform grids, high-order derivatives
 - **Lazy mode for large grids**: chosen automatically when eager expansion would be costly; saves memory and construction time
 - **Use `:a0`, `:a1` or `:a3` in high dimensions**: evaluation time of narrower kernels scales better with dimension
+- **Use a `b` kernel for Hessians and Laplacians**: second derivatives need `:b5` or wider, the `a` kernels stop at the first
 - **Any precision works out of the box**: `Float32` and `BigFloat` interpolants use the exact kernel coefficients rounded to their own precision
 - **Orthogonal grids assumption**: the separable kernel design requires mutually orthogonal grid axes
 - **Use `mode = :exact` for trusted scattered data**: exact fit with derivatives and box integrals

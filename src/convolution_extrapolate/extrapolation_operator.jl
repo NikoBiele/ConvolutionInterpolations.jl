@@ -28,36 +28,33 @@ See also: [`convolution_interpolation`](@ref), [`extrapolate_point`](@ref),
 """
 @inline function (etp::ConvolutionExtrapolation{T,N,ITPT,ET})(x::Vararg{Number,N}) where
                             {T,N,ITPT,ET<:AbstractExtrapolation}
-    itp = etp.itp
-    sh = shape(x...)
-    
-    # Handle scalar case separately
-    if sh == ()
-        y = x  # x is already a tuple of scalars
-        within_bounds = true
-        for d in 1:N
-            if y[d] > etp.hi[d] + etp.tol[d] || y[d] < etp.lo[d] - etp.tol[d]
-                within_bounds = false
-                break
-            end
-        end
+    # the coordinates in one common type, so that the evaluation is chosen by that type
+    return _evaluate(etp, promote(x...))
+end
 
-        if within_bounds
-            lo = etp.lo; hi = etp.hi
-            yc = ntuple(d -> clamp(T(y[d]), lo[d], hi[d]), Val(N))
-            if N == 1
-                return itp(yc[1])
-            else
-                return itp(yc...)
-            end
-        else
-            if N == 1
-                return extrapolate_point(etp, y[1])
-            else
-                return extrapolate_point(etp, y)
-            end
+# The extrapolation object at the point `y`, whose coordinates share one type: the
+# interpolant inside the grid, the extrapolation rule outside. This is the method for
+# plain numbers; package extensions add methods for the number types of automatic
+# differentiation.
+@inline function _evaluate(etp::ConvolutionExtrapolation{T,N},
+                           y::NTuple{N,Number}) where {T,N}
+    within_bounds = true
+    for d in 1:N
+        if y[d] > etp.hi[d] + etp.tol[d] || y[d] < etp.lo[d] - etp.tol[d]
+            within_bounds = false
+            break
         end
     end
+
+    if within_bounds
+        lo = etp.lo; hi = etp.hi
+        yc = ntuple(d -> clamp(T(y[d]), lo[d], hi[d]), Val(N))
+        return etp.itp(yc...)
+    end
+    if N == 1
+        return extrapolate_point(etp, y[1])
+    end
+    return extrapolate_point(etp, y)
 end
 
 # For broadcasting (Adapted from Interpolations.jl)

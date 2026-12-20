@@ -162,13 +162,15 @@ end
 end
 
 """
-    _wrap_periodic(x::T, lo::T, hi::T, period::T) where {T}
+    _wrap_periodic(x::Real, lo::T, hi::T, period::T) where {T}
 
 Move a coordinate outside `[lo, hi]` into it by a whole number of periods, the smallest that
 does: a point left of `lo` lands in the first period of the data, a point right of `hi` in
-the last one. A coordinate inside is returned unchanged. `period` is at most `hi - lo`.
+the last one. A coordinate inside is returned unchanged. `period` is at most `hi - lo`. The
+coordinate may be of another real type than the bounds, such as the number types of
+automatic differentiation; the shift by whole periods leaves its derivatives as they are.
 """
-@inline function _wrap_periodic(x::T, lo::T, hi::T, period::T) where {T}
+@inline function _wrap_periodic(x::Real, lo::T, hi::T, period::T) where {T}
     if x < lo
         y = x + ceil((lo - x) / period) * period
     elseif x > hi

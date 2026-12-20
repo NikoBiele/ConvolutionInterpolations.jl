@@ -6,17 +6,22 @@
 # The orders held by a `Val`
 _orders_of(::Val{DV}) where {DV} = DV
 
-# The interpolant `etp` differentiated once more along dimension `d`, with the extrapolation
-# rule of `etp`. Throws an `ArgumentError` when `etp` cannot share its coefficients (see
+# The interpolant `itp` differentiated once more along dimension `d`, sharing its
+# coefficients. Throws an `ArgumentError` when `itp` cannot share them (see
 # `_check_derivative_change`) or the raised order is beyond the range of its kernel.
-function _differentiated(etp::ConvolutionExtrapolation{T,N}, ::Val{d}) where {T,N,d}
-    itp = etp.itp
+function _differentiated(itp::ConvolutionInterpolation{T,N}, ::Val{d}) where {T,N,d}
     # the conditions on the interpolant itself, which its present orders always meet
     _check_derivative_change(itp, ntuple(_ -> 0, N))
     raised = _raised_orders(itp.derivative_order, Val(d))
     # the raised order against the limit of the kernel
     _check_derivative_change(itp, _orders_of(raised))
-    return ConvolutionExtrapolation(_set_derivative(itp, raised), etp.et)
+    return _set_derivative(itp, raised)
+end
+
+# The same for an interpolant with its extrapolation wrapper: the result carries the
+# extrapolation rule of `etp`
+function _differentiated(etp::ConvolutionExtrapolation, ::Val{d}) where {d}
+    return ConvolutionExtrapolation(_differentiated(etp.itp, Val(d)), etp.et)
 end
 
 # Throw an `ArgumentError` unless the data of `etp` are scalars. `operator` is the function

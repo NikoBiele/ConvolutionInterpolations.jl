@@ -5,6 +5,7 @@ using SparseArrays
 using StaticArrays: StaticArray, SVector, SMatrix, similar_type
 
 include("data_structures/data_structures.jl")
+include("extended_precision/extended_precision.jl")
 include("convolution/convolution.jl")
 include("convolution_extrapolate/convolution_extrapolate.jl")
 include("convolution_kernels/convolution_kernels.jl")

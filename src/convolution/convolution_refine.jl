@@ -36,16 +36,11 @@ the expanded knots and the number of intervals computed."""
 function _refine_b_weights(knots::Vector{T}, kernel::Symbol, derivative::Int,
                            old_weights::Vector{Matrix{T}},
                            old_expanded::AbstractVector{T}) where {T}
-    M, p_deg = nonuniform_b_params(kernel)
+    M, _ = nonuniform_b_params(kernel)
     n = length(knots)
     n_old = length(old_expanded) - 2 * M
 
-    knots_r = Rational{BigInt}.(knots)    # the expanded knots, as the full build makes them
-    for _ in 1:M
-        pushfirst!(knots_r, knots_r[1] - (knots_r[2] - knots_r[1]))
-        push!(knots_r, knots_r[end] + (knots_r[end] - knots_r[end-1]))
-    end
-    expanded = T.(knots_r)
+    expanded = _b_expanded_knots(knots, M)    # the expanded knots, as the full build makes them
 
     # interval k lies between knots k and k + 1 and is built from the expanded knots k+1 :
     # k+2M; `source[k]` is the old interval with the same ones, or zero
@@ -61,6 +56,8 @@ function _refine_b_weights(knots::Vector{T}, kernel::Symbol, derivative::Int,
         end
     end
 
+    # the intervals that keep their table share it with the old interpolant; the others
+    # are computed as the full build computes them
     weights = Vector{Matrix{T}}(undef, n - 1)
     fresh = Int[]
     for k in 1:n-1
@@ -70,12 +67,7 @@ function _refine_b_weights(knots::Vector{T}, kernel::Symbol, derivative::Int,
             push!(fresh, k)
         end
     end
-    kernel_coefs = _get_kernel_rational_coefs(kernel, derivative)
-    Threads.@threads for i in eachindex(fresh)
-        k = fresh[i]
-        weights[k] = precompute_nonuniform_b_interval(T, knots_r, k + M, kernel_coefs, M,
-                                                      p_deg, derivative)
-    end
+    _b_weight_tables!(weights, knots, kernel, derivative, fresh)
     return weights, expanded, length(fresh)
 end
 

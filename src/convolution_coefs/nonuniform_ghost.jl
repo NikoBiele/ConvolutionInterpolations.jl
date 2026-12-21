@@ -220,20 +220,22 @@ end
 
 
 """
-    create_nonuniform_b_coefs(vs::AbstractArray{T,N}, knots::NTuple{N},
-                               degree::Symbol) where {T,N}
+    create_nonuniform_b_coefs_perdim(vs::AbstractArray{T,N},
+                                     knots::NTuple{N,AbstractVector},
+                                     degrees::NTuple{N,Symbol}) where {T,N}
 
-Create expanded coefficient array with ghost points for nonuniform b-kernel interpolation.
+Create the expanded coefficient array with ghost points for nonuniform b-kernel
+interpolation.
 
 # Arguments
 - `vs`: Input data values on the interior grid
 - `knots`: Tuple of knot vectors, one per dimension
-- `degree`: B-kernel symbol (`:b5`, `:b7`, `:b9`, `:b11`, `:b13`)
+- `degrees`: B-kernel symbol per dimension (`:b5`, `:b7`, `:b9`, `:b11`, `:b13`)
 
 # Returns
-Tuple `(coefs, knots_expanded)` where:
-- `coefs`: Array with `M_eqs` ghost points per side per dimension
-- `knots_expanded`: Tuple of expanded knot vectors including ghost positions
+The coefficient array, with `M_eqs` ghost points per side in every dimension, each
+dimension by the `M_eqs` of its own kernel. The ghost values are filled dimension by
+dimension (see `_fill_b_ghosts!`).
 """
 function create_nonuniform_b_coefs_perdim(vs::AbstractArray{T,N},
                                            knots::NTuple{N,AbstractVector},
@@ -241,56 +243,107 @@ function create_nonuniform_b_coefs_perdim(vs::AbstractArray{T,N},
     params  = ntuple(d -> nonuniform_b_params(degrees[d]), N)
     M_eqs_d = ntuple(d -> params[d][1], N)
     p_deg_d = ntuple(d -> params[d][2], N)
- 
+
     # Each dim padded by its own M_eqs
     new_dims = ntuple(d -> size(vs, d) + 2 * M_eqs_d[d], N)
     c = zeros(T, new_dims...)
- 
+
     # Copy interior values — offset is M_eqs_d[d] per dim
     inner = ntuple(d -> (1 + M_eqs_d[d]):(new_dims[d] - M_eqs_d[d]), N)
     c[inner...] = vs
- 
+
     # Fill ghost points dimension by dimension
     for dim in 1:N
         ng = M_eqs_d[dim]
         k  = knots[dim]
         gc_left  = nonuniform_b_ghost_coefficients(k, ng, p_deg_d[dim], :left)
         gc_right = nonuniform_b_ghost_coefficients(k, ng, p_deg_d[dim], :right)
-        n_interior_pts = size(gc_left, 2)
-        n_dim = size(vs, dim)
- 
-        # Iterate over all slices perpendicular to dim. The ghost values are formed in
-        # BigFloat: the extrapolation coefficients of the wide kernels are large and of
-        # alternating sign (of order 10⁷ for :b13), so rounding them to T, or summing in T,
-        # leaves errors in the ghosts far above rounding in the value itself. The
-        # coefficients come from the solve in BigFloat, the data are widened exactly, and
-        # each ghost is rounded to T once.
-        setprecision(BigFloat, 256) do
-            for idx in CartesianIndices(ntuple(d -> d == dim ? (1:1) : (1:new_dims[d]), N))
-                for g in 1:ng
-                    ghost_idx = ntuple(d -> d == dim ? ng + 1 - g : idx[d], N)
-                    val = zero(BigFloat)
-                    for k_idx in 1:n_interior_pts
-                        src_idx = ntuple(d -> d == dim ? ng + k_idx : idx[d], N)
-                        val += gc_left[g, k_idx] * BigFloat.(c[src_idx...])
-                    end
-                    c[ghost_idx...] = T(val)
+        _fill_b_ghosts!(c, gc_left, gc_right, dim, ng, size(vs, dim))
+    end
+
+    return c
+end
+
+# Ghost values of `c` along dimension `dim`, for Float32 and Float64 data: `ng` ghosts on
+# each side of the `n_dim` data values, in every slice perpendicular to `dim`. The
+# extrapolation coefficients `gc_left` and `gc_right` of the wide kernels are large and of
+# alternating sign (of order 10⁷ for :b13), so rounding them to T, or a plain sum in T,
+# leaves errors in the ghosts far above rounding in the value itself. Each coefficient is
+# therefore kept as a pair of Float64 (see `_split_leading`) and each ghost is formed by a
+# compensated sum in Float64 (see `_compensated_add`), which gives the result of a sum in
+# BigFloat. The data are widened to Float64 exactly, and each ghost is rounded to T once.
+function _fill_b_ghosts!(c::AbstractArray{T,N}, gc_left::Matrix{BigFloat},
+                         gc_right::Matrix{BigFloat}, dim::Int, ng::Int,
+                         n_dim::Int) where {T<:Union{Float32,Float64},N}
+    left_hi, left_lo = _split_leading(gc_left)
+    right_hi, right_lo = _split_leading(gc_right)
+    n_interior_pts = size(gc_left, 2)
+    new_dims = size(c)
+    # the first data value that the right ghosts read, as a position in `c` along `dim`
+    right_start = ng + n_dim - n_interior_pts
+    for idx in CartesianIndices(ntuple(d -> d == dim ? (1:1) : (1:new_dims[d]), Val(N)))
+        for g in 1:ng
+            ghost_idx = ntuple(d -> d == dim ? ng + 1 - g : idx[d], Val(N))
+            total = 0.0
+            correction = 0.0
+            for k_idx in 1:n_interior_pts
+                src_idx = ntuple(d -> d == dim ? ng + k_idx : idx[d], Val(N))
+                total, correction = _compensated_add(total, correction, left_hi[g, k_idx],
+                                                     left_lo[g, k_idx],
+                                                     Float64(c[src_idx...]))
+            end
+            c[ghost_idx...] = T(total + correction)
+        end
+
+        for g in 1:ng
+            ghost_idx = ntuple(d -> d == dim ? ng + n_dim + g : idx[d], Val(N))
+            total = 0.0
+            correction = 0.0
+            for k_idx in 1:n_interior_pts
+                src_idx = ntuple(d -> d == dim ? right_start + k_idx : idx[d], Val(N))
+                total, correction = _compensated_add(total, correction, right_hi[g, k_idx],
+                                                     right_lo[g, k_idx],
+                                                     Float64(c[src_idx...]))
+            end
+            c[ghost_idx...] = T(total + correction)
+        end
+    end
+    return c
+end
+
+# Ghost values of `c` along dimension `dim`, for every other data type, BigFloat among
+# them: the same ghosts as the method above, formed in BigFloat at 256 bits. The
+# coefficients come from the solve in BigFloat, the data are widened to BigFloat, and each
+# ghost is rounded to T once.
+function _fill_b_ghosts!(c::AbstractArray{T,N}, gc_left::Matrix{BigFloat},
+                         gc_right::Matrix{BigFloat}, dim::Int, ng::Int,
+                         n_dim::Int) where {T,N}
+    n_interior_pts = size(gc_left, 2)
+    new_dims = size(c)
+    # the first data value that the right ghosts read, as a position in `c` along `dim`
+    right_start = ng + n_dim - n_interior_pts
+    setprecision(BigFloat, 256) do
+        for idx in CartesianIndices(ntuple(d -> d == dim ? (1:1) : (1:new_dims[d]), N))
+            for g in 1:ng
+                ghost_idx = ntuple(d -> d == dim ? ng + 1 - g : idx[d], N)
+                val = zero(BigFloat)
+                for k_idx in 1:n_interior_pts
+                    src_idx = ntuple(d -> d == dim ? ng + k_idx : idx[d], N)
+                    val += gc_left[g, k_idx] * BigFloat(c[src_idx...])
                 end
- 
-                for g in 1:ng
-                    ghost_idx = ntuple(d -> d == dim ? ng + n_dim + g : idx[d], N)
-                    val = zero(BigFloat)
-                    for k_idx in 1:n_interior_pts
-                        src_idx = ntuple(d -> d == dim ?
-                                              ng + n_dim - n_interior_pts + k_idx :
-                                              idx[d], N)
-                        val += gc_right[g, k_idx] * BigFloat.(c[src_idx...])
-                    end
-                    c[ghost_idx...] = T(val)
+                c[ghost_idx...] = T(val)
+            end
+
+            for g in 1:ng
+                ghost_idx = ntuple(d -> d == dim ? ng + n_dim + g : idx[d], N)
+                val = zero(BigFloat)
+                for k_idx in 1:n_interior_pts
+                    src_idx = ntuple(d -> d == dim ? right_start + k_idx : idx[d], N)
+                    val += gc_right[g, k_idx] * BigFloat(c[src_idx...])
                 end
+                c[ghost_idx...] = T(val)
             end
         end
     end
- 
     return c
 end

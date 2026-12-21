@@ -211,9 +211,82 @@ end
 
 
 """
+    _b_expanded_knots(knots, M_eqs)
+
+The knots with `M_eqs` ghost knots on each side, which continue the axis with the spacing
+of its end interval. The ghost knots are placed exactly and then rounded once.
+"""
+function _b_expanded_knots(knots::AbstractVector{T}, M_eqs::Int) where {T}
+    n = length(knots)
+    expanded = Vector{T}(undef, n + 2 * M_eqs)
+    copyto!(expanded, M_eqs + 1, knots, 1, n)
+    for g in 1:M_eqs
+        expanded[M_eqs + 1 - g] = T(_exact_knot(knots, 1 - g))
+        expanded[M_eqs + n + g] = T(_exact_knot(knots, n + g))
+    end
+    return expanded
+end
+
+"""
+    _b_weight_tables!(weight_coeffs, knots, degree, derivative, intervals)
+
+Compute the weight tables of the intervals listed in `intervals` on the axis `knots` (the
+original knots, without ghosts) and store them in `weight_coeffs`; the other entries are
+left as they are.
+
+For `Float32` and `Float64` knots the tables are formed in pair arithmetic (see
+`_b_pair_table!`); for any other type, `BigFloat` among them, in `BigFloat` at 256 bits
+(see `precompute_nonuniform_b_interval`). The two agree to rounding. Everything that needs
+tables goes through this function, so a table depends only on the knots around its
+interval and not on who asked for it.
+"""
+function _b_weight_tables!(weight_coeffs::Vector{Matrix{T}}, knots::AbstractVector{T},
+                           degree::Symbol, derivative::Int,
+                           intervals::AbstractVector{Int}) where {T<:Union{Float32,Float64}}
+    kernel = _stored_b_table_kernel(degree, derivative)
+    n_wanted = length(intervals)
+    if n_wanted == 0
+        return weight_coeffs
+    end
+
+    # the intervals are shared out among tasks, each with work arrays of its own
+    n_tasks = min(Threads.nthreads(), n_wanted)
+    per_task = cld(n_wanted, n_tasks)
+    tasks = map(1:per_task:n_wanted) do first_i
+        last_i = min(first_i + per_task - 1, n_wanted)
+        share = view(intervals, first_i:last_i)
+        Threads.@spawn _b_pair_tables!(weight_coeffs, knots, kernel, share)
+    end
+    foreach(wait, tasks)
+    return weight_coeffs
+end
+
+function _b_weight_tables!(weight_coeffs::Vector{Matrix{T}}, knots::AbstractVector{T},
+                           degree::Symbol, derivative::Int,
+                           intervals::AbstractVector{Int}) where {T}
+    M_eqs, p_deg = nonuniform_b_params(degree)
+    n = length(knots)
+
+    # the knots and their ghost knots as exact rationals
+    knots_exp_r = Rational{BigInt}[_exact_knot(knots, idx) for idx in 1-M_eqs:n+M_eqs]
+
+    # kernel coefficients of the derivative order
+    kernel_coefs = _get_kernel_rational_coefs(degree, derivative)
+
+    Threads.@threads for i in eachindex(intervals)
+        k = intervals[i]
+        # interval k sits at index k + M_eqs of the expanded knots
+        weight_coeffs[k] = precompute_nonuniform_b_interval(
+            T, knots_exp_r, k + M_eqs, kernel_coefs, M_eqs, p_deg, derivative)
+    end
+    return weight_coeffs
+end
+
+"""
     precompute_nonuniform_b_all(knots, degree, derivative=0)
 
-Precompute weight coefficients for ALL intervals of a 1D nonuniform grid.
+Precompute weight coefficients for ALL intervals of a 1D nonuniform grid (see
+`_b_weight_tables!` for the arithmetic).
 
 # Arguments
 - `knots`: original (unexpanded) knot vector
@@ -223,41 +296,16 @@ Precompute weight coefficients for ALL intervals of a 1D nonuniform grid.
   at evaluation time.
 
 # Returns
-- `weight_coeffs`: `Vector{Matrix{Float64}}` of length `n_intervals`
+- `weight_coeffs`: one matrix per interval, with the element type of the knots
 - `knots_expanded`: expanded knot vector with ghost points
 """
 function precompute_nonuniform_b_all(knots::AbstractVector{T}, degree::Symbol,
                                       derivative::Int=0) where T
-    M_eqs, p_deg = nonuniform_b_params(degree)
-    n = length(knots)
-    n_intervals = n - 1
-
-    # Convert knots to Rational{BigInt}
-    knots_r = Rational{BigInt}.(knots)
-
-    # Expand with M_eqs ghost points on each side (mirror spacing)
-    knots_exp_r = copy(knots_r)
-    for _ in 1:M_eqs
-        pushfirst!(knots_exp_r, knots_exp_r[1] - (knots_exp_r[2] - knots_exp_r[1]))
-        push!(knots_exp_r, knots_exp_r[end] + (knots_exp_r[end] - knots_exp_r[end-1]))
-    end
-
-    # Get kernel coefficients (with appropriate derivative)
-    kernel_coefs = _get_kernel_rational_coefs(degree, derivative)
-
-    # Precompute for each interval
-    # weight_coeffs = Vector{Matrix{Float64}}(undef, n_intervals)
+    M_eqs, _ = nonuniform_b_params(degree)
+    n_intervals = length(knots) - 1
     weight_coeffs = Vector{Matrix{T}}(undef, n_intervals)
-    Threads.@threads for k in 1:n_intervals
-        i = k + M_eqs  # index in expanded knots (1-based)
-        weight_coeffs[k] = precompute_nonuniform_b_interval(
-            T, knots_exp_r, i, kernel_coefs, M_eqs, p_deg, derivative)
-    end
-
-    # Expanded knots as Float64
-    knots_expanded = T.(knots_exp_r)
-
-    return weight_coeffs, knots_expanded
+    _b_weight_tables!(weight_coeffs, knots, degree, derivative, 1:n_intervals)
+    return weight_coeffs, _b_expanded_knots(knots, M_eqs)
 end
 
 """

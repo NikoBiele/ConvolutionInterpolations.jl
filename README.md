@@ -15,7 +15,7 @@ ConvolutionInterpolations.jl interpolates data by convolution with a piecewise-p
 - **Scattered data**: smoothing fits with automatically chosen smoothing, or exact interpolation, with derivatives and integrals
 - **Vector fields**: static vectors or matrices as values, on grids and from scattered points
 - **Vector calculus**: gradient, Hessian, Laplacian, Jacobian, divergence and curl of the interpolant
-- **Automatic differentiation**: ForwardDiff and ChainRules rules that read the analytic derivatives
+- **Automatic differentiation**: ForwardDiff and ChainRules rules that read the analytic derivatives, and Enzyme without rules
 - **Gaussian smoothing** of noisy gridded data and **grid-to-grid resampling**
 
 ## Documentation
@@ -131,7 +131,9 @@ ForwardDiff.gradient(p -> itp(p[1], p[2]), [0.3, 0.2])    # the same numbers as 
 ForwardDiff.derivative(t -> itp(t, 2t), 0.1)              # the interpolant inside differentiated code
 ```
 
-The operators and the automatic-differentiation rules need a uniform grid and a kernel with the derivative; Hessian and Laplacian need a `b` kernel. Outside the grid, automatic differentiation returns the derivative of the extrapolated function, while the operators apply the extrapolation rule to each derivative. Automatic differentiation is with respect to the coordinates: derivatives with respect to the data are not implemented yet, and Zygote reports them as `nothing`. Scattered vector fields need `mode = :exact`.
+The operators and the automatic-differentiation rules need a uniform grid and a kernel with the derivative; Hessian and Laplacian need a `b` kernel. Outside the grid, automatic differentiation returns the derivative of the extrapolated function, while the operators apply the extrapolation rule to each derivative. The ForwardDiff and ChainRules rules are with respect to the coordinates: derivatives with respect to the data are not implemented there, and Zygote reports them as `nothing`. Scattered vector fields need `mode = :exact`.
+
+Enzyme needs no rules: it differentiates an interpolant as it is, with respect to the coordinates on uniform and nonuniform grids, and with respect to the data on uniform grids. Two cases need care. On a nonuniform grid, derivatives with respect to the data fail with an error, because Enzyme cannot differentiate the construction of the interpolant. A lazy interpolant evaluated near a boundary requires Enzyme's runtime activity, and with it the derivatives with respect to the data are returned as zero, without an error. Build the interpolant with `lazy = false` when those derivatives are needed.
 
 ## Kernels
 

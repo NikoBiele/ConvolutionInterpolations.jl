@@ -96,28 +96,32 @@ println("    - Convolution_smooth")
 end
 
 @testset "constant preservation" begin
-    # A smoother whose weights sum to one must reproduce a constant
-    # exactly, at the boundary as well as the interior. Regression test
-    # for an off-by-one that left the ghost slot adjacent to the data at
-    # zero, dropping one kernel tap per boundary (16% of the weight at
-    # B=0.1).
-    # On-node evaluation is exact: theta(B) normalises the taps at integer
-    # offsets by construction.
-    xs = range(0.0, 2π, length=161)
-    for B in (0.05, 0.1, 0.3), C in (1.0, 100.0)
-        itp = convolution_gaussian(xs, fill(C, 161), B)
-        @test maximum(abs.(itp.(range(0.0, 2π, length=401)) .- C)) < 1e-12 * C
+    println("    - constants to rounding, on and between the knots...")
+    # The weights are divided by their sum, so a constant must come back to
+    # rounding at every point, at the boundary as well as in the interior.
+    # Also a regression test for an off-by-one that left the ghost slot
+    # adjacent to the data at zero, dropping one kernel tap per boundary
+    # (16% of the weight at B=0.1).
+    for T in (Float64, Float32), B in (0.05, 0.1, 0.3, 0.5), C in (1, 100)
+        xs = range(T(0), T(2 * pi), length = 161)
+        itp = convolution_gaussian(xs, fill(T(C), 161), B)
+        points = range(T(0), T(2 * pi), length = 401)
+        @test maximum(abs.(itp.(points) .- T(C))) <= 50 * eps(T) * C
     end
-    @test_throws ArgumentError convolution_gaussian(xs, fill(1.0, 161), 0.5)
+    xs = range(0.0, 2 * pi, length = 161)
+    @test_throws ArgumentError convolution_gaussian(xs, fill(1.0, 161), 0.6)
+end
 
-    # Between nodes a sampled Gaussian is not a partition of unity. By
-    # Poisson summation the taps sum to 1 + 2q*cos(2*pi*x) + O(q^2) with
-    # q = exp(-pi^2/B), so the ripple is ~4q -- negligible for the
-    # recommended B <= 0.1, but ~3% at B = 2.
-    for B in (0.05, 0.1, 0.3), C in (1.0, 100.0)
-        itp = convolution_gaussian(xs, fill(C, 161), B)
-        tol = max(1e-12, 6 * exp(-pi^2 / B)) * C
-        @test maximum(abs.(itp.(range(0.0, 2π, length=401)) .- C)) < tol
+@testset "a straight line between the knots" begin
+    println("    - the shift of a straight line between the knots...")
+    # The weighted mean of the knot positions differs from the point itself
+    # by up to 2*pi*q/B cells, with q = exp(-pi^2/B) (Poisson summation)
+    xs = range(0.0, 2 * pi, length = 161)
+    points = range(0.0, 2 * pi, length = 401)
+    for B in (0.05, 0.1, 0.3, 0.5)
+        itp = convolution_gaussian(xs, collect(xs), B)
+        shift = 2 * pi * exp(-pi^2 / B) / B * step(xs)
+        @test maximum(abs.(itp.(points) .- points)) <= 2 * shift + 1e-12
     end
 end
 
@@ -160,4 +164,27 @@ end
         @test maximum(abs.(reverse(convolution_smooth(xs, y, B)) .-
                             convolution_smooth(xs, reverse(y), B))) < 1e-12
     end
+end
+
+@testset "rounded knots do not shift the evaluation" begin
+    println("    - knots given as a vector, Float32...")
+    # On a long Float32 grid the difference of two neighbouring knots is far from the
+    # spacing. A range holds the spacing itself, so it is the reference.
+    xs = range(1.0f0, 2.0f0, length = 10001)
+    x = collect(xs)
+    from_range = convolution_gaussian(xs, x, 0.1f0)
+    from_vector = convolution_gaussian(x, x, 0.1f0)
+    for p in (1.1f0, 1.5f0, 1.9f0)
+        @test isapprox(from_vector(p), from_range(p); atol = 2e-6)
+    end
+
+    # the ghost knots continue the grid with its mean spacing, to one rounding
+    x = collect(range(1000.0f0, 1001.0f0, length = 1001))
+    extended = ConvolutionInterpolations.extend_vector(x, 9)
+    @test abs(Float64(extended[1]) - (1000 - 0.009)) <= eps(1000.0f0)
+    @test abs(Float64(extended[end]) - (1001 + 0.009)) <= eps(1000.0f0)
+
+    # Float64 knots with Float32 data
+    itp = convolution_gaussian(range(0.0, 1.0, length = 50), ones(Float32, 50), 0.1)
+    @test itp(0.5) isa Float32
 end

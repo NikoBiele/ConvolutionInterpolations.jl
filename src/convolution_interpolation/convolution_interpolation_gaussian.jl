@@ -3,9 +3,13 @@
 # for a kernel with NT terms, a compile-time constant). The stencils of all axes are
 # contracted with the coefficients in `_stencil_contract`, as for the polynomial kernels.
 
-# Stencil of one axis: the index of the coefficient before it and the kernel weight of each
-# entry. On the uniform grid the distance from x to knot m, in spacings, is i_float - m, so
-# the weights need no knot lookups: indexing a knot range is much slower
+# Stencil of one axis: the index of the coefficient before it and the weight of each entry.
+# On the uniform grid the distance from x to knot m, in spacings, is i_float - m, so the
+# weights need no knot lookups: indexing a knot range is much slower.
+#
+# The weights are divided by their sum. A sampled Gaussian sums to one at the knots only,
+# and only with all its terms; divided by the sum of the terms in the stencil, the weights
+# sum to one at every point, so constant data are reproduced to rounding.
 @inline function _gaussian_axis_stencil(kernel::GaussianConvolutionKernel{B,NT,TH},
                                         knots::AbstractVector{T}, h::T,
                                         x::T) where {B,NT,TH,T}
@@ -13,7 +17,9 @@
     i_float = (x - knots[1]) / h + one(T)
     i = clamp(floor(Int, i_float), eqs, length(knots) - eqs)
     o = i - eqs
-    w = ntuple(k -> kernel(i_float - T(o + k)), Val(2 * (NT + 1)))
+    raw = ntuple(k -> kernel(i_float - T(o + k)), Val(2 * (NT + 1)))
+    scale = one(T) / sum(raw)
+    w = ntuple(k -> raw[k] * scale, Val(2 * (NT + 1)))
     return o, w
 end
 

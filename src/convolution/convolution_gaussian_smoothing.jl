@@ -165,9 +165,10 @@ by `B`. Useful for noisy data where exact interpolation is undesirable.
   may be static vectors or matrices, each component treated as its own scalar array (see
   `convolution_interpolation`).
 - `B`: Gaussian width parameter. Larger `B` means narrower kernel (less smoothing),
-  smaller `B` means wider kernel (more smoothing). `B` up to 0.34 is accepted, above which
-  the kernel is no longer a partition of unity between the knots; `B ≈ 0.1` is the usual
-  choice. `convolution_smooth`, which evaluates on the knots only, takes any `B`.
+  smaller `B` means wider kernel (more smoothing): the standard deviation is `1/sqrt(2B)`
+  grid spacings. `B` up to 0.5 is accepted, where it is one grid spacing; a narrower
+  kernel is not accurate between the knots. `B ≈ 0.1` is the usual choice.
+  `convolution_smooth`, which evaluates on the knots only, takes any `B`.
 
 # Keyword Arguments
 - `extrap`: extrapolation behavior, default `Throw()`. See
@@ -231,19 +232,22 @@ function convolution_gaussian_itp(knots::NTuple{N,AbstractVector},
         throw(ArgumentError("Gaussian kernel not supported for non-uniform grids."))
     end
     B = T(B)
-    # Between nodes a sampled Gaussian is not a partition of unity. Poisson
-    # summation gives, at fractional offset x,
-    #     sum_n K(n+x) = [1 + 2q*cos(2*pi*x) + O(q^4)] / (1 + 2q),  q = exp(-pi^2/B)
-    # so the worst-case relative ripple is 4q, at the midpoint between nodes.
-    # Requiring 4q <= 1e-12 gives B <= pi^2 / log(4e12) = 0.340.
-    if B > T(0.340)
-        ripple = 4 * exp(-pi^2 / B)
+    # The evaluator divides the weights by their sum, so constant data are reproduced at
+    # every point and for every B. Straight lines are not: between the knots the weighted
+    # mean of the knot positions differs from the point itself. By Poisson summation the
+    # difference, at a fraction t of a cell, is
+    #     (2*pi*q/B) * sin(2*pi*t) cells, to leading order in q = exp(-pi^2/B)
+    # The standard deviation of the kernel is 1/sqrt(2B) cells. The limit B = 1/2, where it
+    # is one cell, keeps the difference far below the smoothing itself; above it the
+    # difference grows quickly.
+    if B > T(1//2)
+        shift = 2 * pi * exp(-pi^2 / B) / B
         throw(ArgumentError("B = $B is too large for convolution_gaussian: the kernel is " *
-                            "a partition of unity only at integer offsets, so evaluation " *
-                            "between nodes carries a relative ripple of about " *
-                            "$(round(ripple, sigdigits=3)). Use B <= 0.34 (B ~ 0.1 is " *
-                            "the usual choice). If you only need values ON the grid " *
-                            "nodes, convolution_smooth is exact at any B."))
+                            "narrower than the grid spacing, and evaluation between the " *
+                            "knots would be shifted by up to about " *
+                            "$(round(shift, sigdigits=3)) grid spacings. Use B <= 0.5 " *
+                            "(B ~ 0.1 is the usual choice). If you only need values ON " *
+                            "the knots, convolution_smooth takes any B."))
     end
     eqs_for_gaussian = ceil(Int, sqrt(-log(T(10_000)*eps(T)/T(2)) / B))
     if eqs_for_gaussian > 50
@@ -251,13 +255,16 @@ function convolution_gaussian_itp(knots::NTuple{N,AbstractVector},
               "points. Consider using a higher B."
     end
 
-    h = ntuple(d -> knots[d][2] - knots[d][1], N)
+    # the knots in the coordinate type, and their mean spacing: the difference of two
+    # neighbouring knots carries their rounding, which would add up along the axis
+    knots_t = ntuple(d -> _to_eltype(E, knots[d]), N)
+    h = ntuple(d -> T((last(knots_t[d]) - first(knots_t[d])) / (length(knots_t[d]) - 1)), N)
     domain_size = ntuple(d -> size(values, d), N)
     eqs = ntuple(_ -> eqs_for_gaussian + 1, N)
     bc = ntuple(_ -> (:linear, :linear), N)
     DV = ntuple(_ -> 0, N)
     KS = ntuple(_ -> :gauss, N)
-    coefs, knots_new = _build_eager_coefs(knots, values, eqs, bc, KS, h, Val(true))
+    coefs, knots_new = _build_eager_coefs(knots_t, values, eqs, bc, KS, h, Val(true))
     x0 = ntuple(d -> T(first(knots_new[d])), N)
     # the Gaussian kernel of every axis; the evaluator dispatches on this field
     kernel_type = ntuple(_ -> GaussianConvolutionKernel(Val(B),

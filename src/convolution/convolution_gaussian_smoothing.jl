@@ -44,6 +44,10 @@ See also: [`convolution_gaussian`](@ref), [`convolution_interpolation`](@ref)
 """
 function convolution_smooth(knots::NTuple{N,AbstractVector}, values::AbstractArray{T,N},
                             B::P) where {T,N,P}
+    # integer data are converted once, and the result smoothed
+    if T <: Integer
+        return convolution_smooth(knots, _float_data(values), B)
+    end
     B = T(B)
     eqs_d = ceil(Int, sqrt(-log(T(10_000)*eps(T)/T(2)) / B))
     NT    = eqs_d
@@ -144,7 +148,7 @@ end
 # 1D convenience wrapper
 function convolution_smooth(knots::AbstractVector, values::AbstractArray{T,1},
                             B::P) where {T,P}
-    return convolution_smooth((knots,), values, T(B))
+    return convolution_smooth((knots,), values, B)
 end
 
 """
@@ -224,6 +228,10 @@ end
 function convolution_gaussian_itp(knots::NTuple{N,AbstractVector},
                                   values::AbstractArray{E,N}, B::P) where {E,N,P}
     _check_grid(knots, values)
+    # integer data are converted once, and the interpolant built from the result
+    if _component_type(E) <: Integer
+        return convolution_gaussian_itp(knots, _float_data(values), B)
+    end
 
     # the coordinate type: the data's element type, or the type of its components
     T = _coordinate_type(E)

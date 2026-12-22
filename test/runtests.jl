@@ -6,6 +6,7 @@ include("test_helpers.jl")
 
 @testset "ConvolutionInterpolations.jl" begin
     include("test_input_validation.jl")
+    include("test_input_types.jl")
     include("test_column_polynomials.jl")
     include("test_nd_integral_separable.jl")
     include("test_constructors.jl")

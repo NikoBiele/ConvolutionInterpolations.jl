@@ -318,6 +318,12 @@ function _check_grid(knots::NTuple{N,AbstractVector},
     for d in 1:N
         x = knots[d]
         n = length(x)
+        # the evaluators count from 1 without a bounds check
+        if firstindex(x) != 1 || firstindex(values, d) != 1
+            throw(ArgumentError("knots and values must have indices that start at 1 " *
+                                "(dimension $d). For an offset array, pass " *
+                                "collect(values)."))
+        end
         if n != size(values, d)
             throw(ArgumentError("knots has $n knots along dimension $d, but values has " *
                                 "$(size(values, d)) entries there."))
@@ -348,6 +354,11 @@ function _build_uniform_convolution(knots::NTuple{N,AbstractVector},
                                     periods::NTuple{N,Int}=ntuple(d -> size(vs, d) - 1, N)
                                     ) where {E,N,BCT<:Tuple,KS,LZ,DV,FAST}
     _check_grid(knots, vs)
+    # integer data are converted once, and the interpolant built from the result
+    if _component_type(E) <: Integer
+        return _build_uniform_convolution(knots, _float_data(vs), bc, Val(KS), Val(LZ),
+                                          Val(DV), Val(FAST); periods)
+    end
 
     # the coordinate type: the data's element type, or the type of its components
     T = _coordinate_type(E)
@@ -435,6 +446,31 @@ function _build_nonuniform_convolution(knots::NTuple{N,AbstractVector},
                                        weights::NTuple{N,Any} = ntuple(_ -> nothing, N)
                                        ) where {E,N,BCT<:Tuple,KS,DV}
     _check_grid(knots, vs)
+    # integer data are converted once, and the interpolant built from the result
+    if _component_type(E) <: Integer
+        return _build_nonuniform_convolution(knots, _float_data(vs), bc, uniform_dims,
+                                             Val(KS), Val(DV); weights)
+    end
+
+    # the ghost values are extrapolated from a fixed number of knots at each end: the degree
+    # of a b kernel plus one, and three for :n3
+    for d in 1:N
+        k = KS[d]
+        if k in (:b5, :b7, :b9, :b11, :b13)
+            needed = nonuniform_b_params(k)[2] + 1
+        elseif k === :n3
+            needed = 3
+        else
+            needed = 2
+        end
+        if size(vs, d) < needed
+            throw(ArgumentError("Kernel :$k needs at least $needed knots along every " *
+                                "dimension of a grid with a nonuniform axis, got " *
+                                "$(size(vs, d)) along dimension $d. A kernel with a " *
+                                "smaller number needs fewer: :b5 needs 6, :n3 needs 3 " *
+                                "and :a1 needs 2."))
+        end
+    end
 
     # the coordinate type: the data's element type, or the type of its components
     T = _coordinate_type(E)

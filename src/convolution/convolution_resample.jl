@@ -296,6 +296,16 @@ function convolution_resample_internal(knots_in::NTuple{N,AbstractVector},
                                derivatives::NTuple{N,Int},
                                bcs::NTuple{N,Tuple{Symbol,Symbol}}) where {T,N}
 
+    # the passes below work in one floating-point type, that of the data: integer data, and
+    # knots of another type than the data, are converted once
+    same_type = all(x -> eltype(x) === T, knots_in) && all(x -> eltype(x) === T, knots_out)
+    if T <: Integer || !same_type
+        F = float(T)
+        return convolution_resample_internal(map(x -> F.(x), knots_in),
+                                             map(x -> F.(x), knots_out), F.(values),
+                                             kernels, derivatives, bcs)
+    end
+
     # reject calls the passes below would answer wrongly: mismatched or nonuniform input
     # knots, and output points outside the input range
     for d in 1:N

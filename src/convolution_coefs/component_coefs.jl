@@ -4,20 +4,44 @@
 # included.
 
 """
-    _coordinate_type(::Type{E})
+    _component_type(::Type{E})
 
-The scalar type of the coordinates that belongs to data of element type `E`: `E` itself for
-numbers, the type of the components for static arrays (`Float64` for `SVector{3,Float64}`).
-Every other element type is rejected with an `ArgumentError`: this is where the constructors
-check what kind of data they are given.
+The scalar type of data of element type `E`: `E` itself for numbers, the type of the
+components for static arrays (`Float64` for `SVector{3,Float64}`). Every other element type
+is rejected with an `ArgumentError`: this is where the constructors check what kind of data
+they are given.
 """
-_coordinate_type(::Type{E}) where {E<:Number} = E
-_coordinate_type(::Type{E}) where {E<:StaticArray} = eltype(E)
-function _coordinate_type(::Type{E}) where {E}
+_component_type(::Type{E}) where {E<:Number} = E
+_component_type(::Type{E}) where {E<:StaticArray} = eltype(E)
+function _component_type(::Type{E}) where {E}
     throw(ArgumentError("values of element type $E are not supported: the elements must " *
                         "be numbers, or static arrays of numbers (SVector or SMatrix " *
                         "from StaticArrays.jl)."))
 end
+
+"""
+    _coordinate_type(::Type{E})
+
+The scalar type of the coordinates that belongs to data of element type `E`: the scalar type
+of the data (see `_component_type`), and for integer data the floating-point type they are
+converted to (see `_float_data`).
+"""
+function _coordinate_type(::Type{E}) where {E}
+    C = _component_type(E)
+    if C <: Integer
+        return float(C)
+    end
+    return C
+end
+
+"""
+    _float_data(vs::AbstractArray)
+
+Integer data converted to floating point, as by `float`: `Float64` for the machine integers
+and `Bool`, `BigFloat` for `BigInt`. For data with components every component is converted.
+"""
+_float_data(vs::AbstractArray{<:Number}) = float.(vs)
+_float_data(vs::AbstractArray{<:StaticArray}) = map(v -> float.(v), vs)
 
 """
     _split_component(vs::AbstractArray, m::Int)
@@ -30,10 +54,15 @@ _split_component(vs::AbstractArray, m::Int) = map(v -> v[m], vs)
     _join_components(::Type{E}, parts::NTuple{M,AbstractArray{T,N}})
 
 The array whose element `i` is the `E` with components `parts[1][i], ..., parts[M][i]`: the
-inverse of `_split_component` over all components.
+inverse of `_split_component` over all components. Where the components have another type
+than those of `E`, as floating-point results from integer data have, the elements are the
+static arrays of the same size with components of type `T`.
 """
 function _join_components(::Type{E},
                           parts::NTuple{M,AbstractArray{T,N}}) where {E,M,T,N}
+    if eltype(E) !== T
+        return _join_components(similar_type(E, T), parts)
+    end
     joined = Array{E,N}(undef, size(parts[1]))
     @inbounds for i in eachindex(joined)
         # the components of element i, one from each scalar array

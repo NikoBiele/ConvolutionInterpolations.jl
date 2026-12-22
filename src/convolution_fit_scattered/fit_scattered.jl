@@ -343,7 +343,7 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
     # the scalar type of the values: their own for numbers, that of the components for
     # static arrays; every other element type is refused here
     E = eltype(values)
-    F = float(promote_type(eltype(points), _coordinate_type(E)))
+    F = float(promote_type(eltype(points), _component_type(E)))
     if mode === :smooth && !(E <: Number)
         throw(ArgumentError("values with components (static vectors or matrices) are " *
                             "fitted with mode = :exact only, where the components share " *

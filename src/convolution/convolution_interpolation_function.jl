@@ -32,8 +32,8 @@ handling.
   Options: `:throw`, `:flat`, `:line`, `:natural` (uniform grids only) or `:periodic`. With
   `:periodic` a point outside the grid is moved into it by a whole number of periods, in
   every dimension (see `period`). The rule does not change the interpolant inside the grid:
-  combine it with `bc=:periodic` for a result that is smooth where the periods meet. Not
-  available for antiderivatives.
+  combine it with `bc=:periodic` for a result that is smooth where the periods meet.
+  Antiderivatives can use `:throw`, `:flat` and `:line`, not `:natural` or `:periodic`.
 - `bc=nothing`: Boundary condition for the ghost values at the domain edges. `nothing` lets
   the grid decide: `:detect` on a uniform grid (see below), and on a nonuniform grid
   `:kernel`, the kernel's own extrapolation, which is the only rule there. On uniform grids
@@ -203,6 +203,12 @@ function convolution_interpolation(knots::Union{AbstractVector,NTuple{N,Abstract
       throw(ArgumentError("Antiderivatives (derivative < 0) are not supported with " *
                           "extrap = :periodic: an antiderivative does not repeat. " *
                           "Inside the grid it can still use bc = :periodic."))
+    elseif is_integral && (extrap == :natural || extrap == Natural())
+      throw(ArgumentError("Antiderivatives (derivative < 0) are not supported with " *
+                          "extrap = :natural: it extends the grid by its ghost points, " *
+                          "so the antiderivative would be zero at the outermost ghost " *
+                          "point instead of at the first knot. Use extrap = :line, " *
+                          "which continues it in a straight line."))
     end
 
     # Check sufficiency per dimension (uniform grids: the polynomial ghost tables need

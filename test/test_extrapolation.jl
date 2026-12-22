@@ -315,3 +315,39 @@ end
         end
     end
 end
+
+### antiderivatives outside the grid
+@testset "extrapolation of antiderivatives" begin
+    # a grid that does not start at zero, so that a wrong starting point shows
+    lo, hi = 0.5, 2.0
+    grid = range(lo, hi, length = 61)
+    data = cos.(grid)
+    # the integral over the whole grid
+    whole = sin(hi) - sin(lo)
+
+    println("    - antiderivatives with :flat and :line...")
+    for kernel in (:a1, :a3, :b5, :b7)
+        flat = convolution_interpolation(grid, data; kernel = kernel, derivative = -1,
+                                         extrap = :flat)
+        line = convolution_interpolation(grid, data; kernel = kernel, derivative = -1,
+                                         extrap = :line)
+        # zero at the first knot
+        @test isapprox(flat(lo), 0.0; atol = 1e-12)
+        @test isapprox(line(lo), 0.0; atol = 1e-12)
+        # outside, :flat holds the integral and :line continues it with the last data value
+        @test isapprox(flat(hi + 0.3), whole; atol = 1e-4)
+        @test isapprox(line(hi + 0.3), whole + 0.3 * cos(hi); atol = 1e-3)
+    end
+
+    println("    - antiderivatives with :natural and :periodic are refused...")
+    for rule in (:natural, Natural())
+        @test_throws "first knot" convolution_interpolation(grid, data; derivative = -1,
+                                                            extrap = rule)
+        # one integrated axis is enough
+        @test_throws "first knot" convolution_interpolation((grid, grid), data * data';
+                                                            derivative = (0, -1),
+                                                            extrap = rule)
+    end
+    @test_throws "does not repeat" convolution_interpolation(grid, data; derivative = -1,
+                                                             extrap = :periodic)
+end

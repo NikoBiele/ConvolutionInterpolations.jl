@@ -92,4 +92,71 @@ println("-"^60)
         y32 = sin.(2.0f0 .* x32)
         @test length(convolution_smooth(x32, y32, 0.05f0)) == length(y32)
     end
+
+    @testset "interpolants reject knots that do not match the data" begin
+        println("    - interpolants reject knots that do not match the data...")
+        y = sin.(2.0 .* range(0.0, 1.0, length=41))
+        # one knot too few and one too many
+        for n in (40, 42)
+            message = "knots has $n knots along dimension 1"
+            x = range(0.0, 1.0, length=n)
+            # uniform grid: without keywords, with keywords, lazy, and the constructor
+            @test_throws message convolution_interpolation(x, y)
+            @test_throws message convolution_interpolation(x, y; lazy=true)
+            for kernel in (:a0, :a1, :a3, :b5)
+                @test_throws message convolution_interpolation(x, y; kernel)
+                @test_throws message ConvolutionInterpolation(x, y; kernel)
+            end
+            # nonuniform grid
+            x_nonuniform = collect(x) .^ 2
+            for kernel in (:a0, :a1, :n3, :b5)
+                @test_throws message convolution_interpolation(x_nonuniform, y; kernel)
+            end
+            # Gaussian
+            @test_throws message convolution_gaussian(x, y, 0.1)
+        end
+        # the second axis in 2D
+        x1 = range(0.0, 1.0, length=41)
+        x2 = range(0.0, 1.0, length=20)
+        z = [sin(2.0 * a) * cos(b) for a in x1, b in range(0.0, 1.0, length=21)]
+        message = "knots has 20 knots along dimension 2"
+        @test_throws message convolution_interpolation((x1, x2), z)
+        @test_throws message convolution_interpolation((x1, x2), z; kernel=:b5)
+        @test_throws message convolution_gaussian((x1, x2), z, 0.1)
+    end
+
+    @testset "interpolants reject knots that are not finite and increasing" begin
+        println("    - interpolants reject knots that are not finite and increasing...")
+        x = collect(range(0.0, 1.0, length=41))
+        y = sin.(2.0 .* x)
+        # a copy of the knots with knot i replaced
+        function replace_knot(i, value)
+            x_bad = copy(x)
+            x_bad[i] = value
+            return x_bad
+        end
+        bad_grids = ["decreasing" => reverse(x),
+                     "repeated" => replace_knot(20, x[19]),
+                     "unsorted" => replace_knot(20, x[30]),
+                     "NaN first" => replace_knot(1, NaN),
+                     "NaN inside" => replace_knot(20, NaN),
+                     "NaN last" => replace_knot(41, NaN),
+                     "infinite first" => replace_knot(1, -Inf),
+                     "infinite last" => replace_knot(41, Inf)]
+        message = "knots must be finite and strictly increasing along dimension 1"
+        for (name, x_bad) in bad_grids
+            println("        - ", name)
+            @test_throws message convolution_interpolation(x_bad, y)
+            @test_throws message convolution_interpolation(x_bad, y; kernel=:b5)
+            @test_throws message ConvolutionInterpolation(x_bad, y; kernel=:b5)
+            @test_throws message convolution_gaussian(x_bad, y, 0.1)
+        end
+        # a decreasing range
+        @test_throws message convolution_interpolation(range(1.0, 0.0, length=41), y)
+        # a single knot
+        @test_throws "at least 2 knots" convolution_interpolation([0.0], [1.0])
+        # two knots are enough for the linear kernel
+        itp = convolution_interpolation([0.0, 1.0], [1.0, 3.0]; kernel=:a1)
+        @test itp(0.5) ≈ 2.0
+    end
 end

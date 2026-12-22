@@ -222,6 +222,8 @@ end
 # internal function
 function convolution_gaussian_itp(knots::NTuple{N,AbstractVector},
                                   values::AbstractArray{E,N}, B::P) where {E,N,P}
+    _check_grid(knots, values)
+
     # the coordinate type: the data's element type, or the type of its components
     T = _coordinate_type(E)
     uniform_dims = ntuple(d -> is_uniform_grid(knots[d]), N)

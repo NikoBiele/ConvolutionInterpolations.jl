@@ -266,3 +266,52 @@ end
         end
     end
 end
+
+### the slope of `:line`, and its independence of the scale of the grid
+@testset ":line follows the scale of the grid" begin
+    unit_uniform = collect(range(0.0, 1.0, length = 41))
+    unit_nonuniform = unit_uniform .^ 1.2
+    grids = ((unit_uniform, :a0), (unit_uniform, :a1), (unit_uniform, :a3),
+             (unit_uniform, :b5), (unit_uniform, :b7), (unit_nonuniform, :a0),
+             (unit_nonuniform, :a1), (unit_nonuniform, :n3), (unit_nonuniform, :b5),
+             (unit_nonuniform, :b7))
+    # points outside [0, 1], near to the grid and far from it
+    outside = (-0.7, -0.01, 1.01, 1.7)
+
+    println("    - :line against the tangent at the end of the data...")
+    for (grid, kernel) in grids
+        # the interpolants of :a0 and :a1 do not have the slope of the data at the end
+        kernel in (:a0, :a1) && continue
+        line = convolution_interpolation(grid, sin.(grid); kernel = kernel, extrap = :line)
+        @test isapprox(line(-0.5), -0.5; atol = 1e-3)
+        @test isapprox(line(1.5), sin(1.0) + 0.5 * cos(1.0); atol = 1e-3)
+    end
+
+    # Multiplying the knots by a power of two changes nothing but exponents, so the values
+    # must be identical, not just close: any absolute length in the code would show
+    println("    - :line on grids scaled by powers of two, 1D...")
+    for (grid, kernel) in grids, scale in (2.0^-60, 2.0^-30, 2.0^30)
+        data = sin.(grid)
+        line = convolution_interpolation(grid, data; kernel = kernel, extrap = :line)
+        scaled = convolution_interpolation(scale .* grid, data; kernel = kernel,
+                                           extrap = :line)
+        for u in outside
+            @test scaled(scale * u) == line(u)
+        end
+    end
+
+    println("    - :line with a scale of its own on every axis, 2D...")
+    for (grid, kernel) in grids
+        data = [sin(a) * exp(b) for a in grid, b in grid]
+        line = convolution_interpolation((grid, grid), data; kernel = kernel,
+                                         extrap = :line)
+        s1 = 2.0^-60
+        s2 = 2.0^20
+        scaled = convolution_interpolation((s1 .* grid, s2 .* grid), data; kernel = kernel,
+                                           extrap = :line)
+        # outside along the first axis, along the second, and along both
+        for (u, v) in ((1.3, 0.4), (0.4, -0.2), (1.3, -0.2), (-0.01, 1.7))
+            @test scaled(s1 * u, s2 * v) == line(u, v)
+        end
+    end
+end

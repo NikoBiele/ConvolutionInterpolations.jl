@@ -121,39 +121,35 @@ function _value_and_gradient_outside(etp::ConvolutionExtrapolation{T,N}, ::Perio
     return _value_at(etp.itp, w), map(partial -> _value_at(partial, w), partials)
 end
 
-# Outside the grid with `Line`. The wrapper returns f(c) + slope * dist, with c the nearest
-# point of the grid, dist the distance to it, u the unit vector from c to the point, and
-# slope = (f(c) - f(p)) / step taken between c and the point p = c - step * u just inside.
-# Its derivatives are:
-#   along a dimension j in which the point is outside (c fixed, dist and u change):
-#       slope * u[j] + df/dx_j(p) - u[j] * (the derivative of f at p along u)
+# Outside the grid with `Line`. The wrapper returns f(c) + rise, with c the nearest point of
+# the grid, dx the offset from it to the point, and rise = (f(c) - f(p)) / tau taken between
+# c and the point p = c - tau * dx just inside (see `_extrapolate_line`). The step tau is
+# inversely proportional to dx[m], with m the dimension that `_line_step` returns, and does
+# not depend on the other entries of dx. The derivatives are:
+#   along a dimension j in which the point is outside (c fixed, dx changes):
+#       df/dx_j(p), and for j = m also (rise - along) / dx[m], since tau changes too,
+#       with along = the sum over the dimensions of df/dx_d(p) * dx[d]
 #   along a dimension j in which it is inside (c and p move with the point):
-#       df/dx_j(c) * (1 + dist / step) - df/dx_j(p) * dist / step
+#       df/dx_j(c) + (df/dx_j(c) - df/dx_j(p)) / tau
 function _value_and_gradient_outside(etp::ConvolutionExtrapolation{T,N}, ::Line,
                                      partials::Tuple, x::NTuple{N,Real}) where {T,N}
     itp = etp.itp
     c = _clamp_to_grid(etp, x)
     dx = ntuple(d -> x[d] - c[d], Val(N))
-    dist_sq = sum(abs2, dx)
-    if dist_sq < eps(T)
-        # the wrapper returns the value at c here
-        return _value_and_gradient_outside(etp, Flat(), partials, x)
-    end
-    # the step and the inner point of the wrapper's slope (extrapolate_point)
-    step = minimum(itp.h) / T(100)
-    dist = sqrt(dist_sq)
-    u = ntuple(d -> dx[d] / dist, Val(N))
-    p = ntuple(d -> c[d] - step * u[d], Val(N))
+    tau, m = _line_step(itp, dx)
+    p = ntuple(d -> c[d] - tau * dx[d], Val(N))
     f_c = _value_at(itp, c)
-    slope = (f_c - _value_at(itp, p)) / step
+    rise = (f_c - _value_at(itp, p)) / tau
     at_c = map(partial -> _value_at(partial, c), partials)
     at_p = map(partial -> _value_at(partial, p), partials)
-    along_u = sum(ntuple(d -> at_p[d] * u[d], Val(N)))
+    along = sum(ntuple(d -> at_p[d] * dx[d], Val(N)))
     gradient = ntuple(Val(N)) do d
-        if _is_outside(etp, x, d)
-            return slope * u[d] + at_p[d] - along_u * u[d]
+        if !_is_outside(etp, x, d)
+            return at_c[d] + (at_c[d] - at_p[d]) / tau
+        elseif d == m
+            return at_p[d] + (rise - along) / dx[m]
         end
-        return at_c[d] * (1 + dist / step) - at_p[d] * (dist / step)
+        return at_p[d]
     end
-    return f_c + slope * dist, gradient
+    return f_c + rise, gradient
 end

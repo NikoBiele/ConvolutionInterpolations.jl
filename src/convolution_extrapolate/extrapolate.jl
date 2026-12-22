@@ -22,7 +22,8 @@ function ConvolutionExtrapolation(itp::ConvolutionInterpolation{T,N}, et::ET) wh
                                     {T,N,ET<:AbstractExtrapolation}
     lo = ntuple(d -> T(_domain_bounds(itp, d)[1]), N)
     hi = ntuple(d -> T(_domain_bounds(itp, d)[2]), N)
-    tol = ntuple(d -> 8 * eps(T) * max(abs(lo[d]), abs(hi[d]), one(T)), N)
+    # a few roundings of the largest knot, so that the test follows the scale of the grid
+    tol = ntuple(d -> 8 * eps(T) * max(abs(lo[d]), abs(hi[d])), N)
     period = ntuple(d -> _period_length(itp, d, lo[d], hi[d]), N)
     ConvolutionExtrapolation{T,N,typeof(itp),ET}(itp, et, lo, hi, tol, period)
 end

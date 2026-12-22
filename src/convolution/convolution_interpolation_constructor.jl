@@ -287,6 +287,37 @@ function _period_in_spacings(len, knots::AbstractVector, uniform::Bool, d::Int)
     return m
 end
 
+"""
+    _check_grid(knots, values)
+
+Validate the grid of an interpolant, throwing an `ArgumentError` otherwise: along every
+dimension the knots match the data in number, there are at least two of them, and they are
+finite and strictly increasing. The evaluators find the cell of a point from the knots and
+read the coefficients there without a bounds check, so a grid that fails any of these would
+give wrong values without an error.
+"""
+function _check_grid(knots::NTuple{N,AbstractVector},
+                     values::AbstractArray{E,N}) where {E,N}
+    for d in 1:N
+        x = knots[d]
+        n = length(x)
+        if n != size(values, d)
+            throw(ArgumentError("knots has $n knots along dimension $d, but values has " *
+                                "$(size(values, d)) entries there."))
+        end
+        if n < 2
+            throw(ArgumentError("at least 2 knots are needed along dimension $d, got $n."))
+        end
+        # a NaN fails every comparison, and an infinite knot can only be the first or last
+        increasing = all(i -> x[i] < x[i+1], 1:n-1)
+        if !increasing || !isfinite(x[1]) || !isfinite(x[n])
+            throw(ArgumentError("knots must be finite and strictly increasing along " *
+                                "dimension $d."))
+        end
+    end
+    return nothing
+end
+
 # Interpolant on a grid whose axes are all uniform. `periods` is the period per axis in grid
 # spacings (the data width by default): the periodic boundary rule copies its ghost values
 # that far, and the interpolant stores it for lazy ghosts and periodic extrapolation.
@@ -299,6 +330,7 @@ function _build_uniform_convolution(knots::NTuple{N,AbstractVector},
                                     ::Val{FAST}=Val(true);
                                     periods::NTuple{N,Int}=ntuple(d -> size(vs, d) - 1, N)
                                     ) where {E,N,BCT<:Tuple,KS,LZ,DV,FAST}
+    _check_grid(knots, vs)
 
     # the coordinate type: the data's element type, or the type of its components
     T = _coordinate_type(E)
@@ -385,6 +417,8 @@ function _build_nonuniform_convolution(knots::NTuple{N,AbstractVector},
                                        ::Val{DV};
                                        weights::NTuple{N,Any} = ntuple(_ -> nothing, N)
                                        ) where {E,N,BCT<:Tuple,KS,DV}
+    _check_grid(knots, vs)
+
     # the coordinate type: the data's element type, or the type of its components
     T = _coordinate_type(E)
     kernel = KS

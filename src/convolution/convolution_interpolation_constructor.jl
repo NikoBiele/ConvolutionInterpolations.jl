@@ -180,6 +180,23 @@ function ConvolutionInterpolation(knots::Union{AbstractVector,NTuple{N,AbstractV
                                              Val(kernels_tuple), Val(derivatives_tuple))
     end
 
+    # the boundary rules: known by name, and with enough values to read. :linear reads two
+    # values and :quadratic three; the others fall back to :linear on a short axis. A
+    # kernel without ghost points (:a0, :a1) reads none.
+    for d in 1:N
+        for rule in bcs_tuple[d]
+            rule in (:detect, :poly, :linear, :quadratic, :periodic) ||
+                throw(ArgumentError("Unknown boundary condition :$rule (dimension $d). " *
+                                    "Use :detect, :poly, :quadratic, :linear or " *
+                                    ":periodic."))
+        end
+        has_ghosts = get_equations_for_degree(kernels_tuple[d]) > 1
+        if has_ghosts && :quadratic in bcs_tuple[d] && size(vs, d) < 3
+            throw(ArgumentError("bc = :quadratic needs at least 3 knots, got " *
+                                "$(size(vs, d)) along dimension $d. Use :linear."))
+        end
+    end
+
     # lazy by default when eager expansion would build a large coefficient array (no
     # antiderivatives; see `_default_lazy`)
     lazy = lazy === nothing ? _default_lazy(size(vs), kernels_tuple, derivatives_tuple) :

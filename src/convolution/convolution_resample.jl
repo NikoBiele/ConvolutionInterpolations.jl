@@ -219,10 +219,24 @@ function convolution_resample(knots_in::NTuple{N,AbstractVector},
                     throw(ArgumentError("Invalid bc specification: $bc."))
 
     for d in 1:N
+        k = kernels_tuple[d]
+        if !haskey(_max_derivative_uniform, k)
+            throw(ArgumentError("convolution_resample does not support kernel :$k " *
+                                "(dimension $d). Use a kernel of uniform grids: :a0, " *
+                                ":a1, :a3, :a4, :a5, :a7, :b5, :b7, :b9, :b11 or :b13."))
+        end
         if derivatives_tuple[d] < 0
             throw(ArgumentError("convolution_resample does not support antiderivatives " *
                                 "(derivative=-1). Use convolution_interpolation with " *
                                 "derivative=-1 instead."))
+        end
+        # the same limit as for an interpolant on a uniform grid: beyond it the kernel is
+        # not smooth enough, or the derivative does not converge well
+        max_order = _max_derivative_order(k, false)
+        if derivatives_tuple[d] > max_order
+            throw(ArgumentError("Kernel :$k supports derivatives up to order $max_order " *
+                                "on a uniform grid (dimension $d). Got derivative = " *
+                                "$(derivatives_tuple[d])."))
         end
     end
 

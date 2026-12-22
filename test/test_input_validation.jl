@@ -159,4 +159,52 @@ println("-"^60)
         itp = convolution_interpolation([0.0, 1.0], [1.0, 3.0]; kernel=:a1)
         @test itp(0.5) ≈ 2.0
     end
+
+    @testset "convolution_resample keeps to the kernels and their derivatives" begin
+        println("    - convolution_resample keeps to the kernels and their derivatives...")
+        x = range(0.0, 1.0, length=41)
+        y = sin.(2.0 .* x)
+        for (kernel, max_order) in ((:a0, 0), (:a1, 0), (:a3, 1), (:b5, 3), (:b7, 5))
+            highest = convolution_resample((x,), (x,), y; kernel, derivative=max_order)
+            @test all(isfinite, highest)
+            message = "up to order $max_order on a uniform grid"
+            @test_throws message convolution_resample((x,), (x,), y; kernel,
+                                                      derivative=max_order + 1)
+        end
+        # the limit holds for each axis
+        z = [a + b for a in x, b in x]
+        @test_throws "(dimension 2)" convolution_resample((x, x), (x, x), z; kernel=:b5,
+                                                          derivative=(0, 4))
+        # a kernel of nonuniform grids, and one that does not exist
+        for kernel in (:n3, :b6)
+            @test_throws "does not support kernel" convolution_resample((x,), (x,), y;
+                                                                        kernel)
+        end
+    end
+
+    @testset "boundary rules are known and have enough knots" begin
+        println("    - boundary rules are known and have enough knots...")
+        for lazy in (false, true)
+            # :quadratic reads three values
+            message = "needs at least 3 knots"
+            @test_throws message convolution_interpolation([0.0, 1.0], [1.0, 2.0];
+                                                           bc=:quadratic, lazy)
+            @test_throws message convolution_interpolation((0.0:4.0, 0.0:1.0), ones(5, 2);
+                                                           bc=:quadratic, lazy)
+            # with three knots it continues a parabola exactly
+            itp = convolution_interpolation(0.0:2.0, [0.0, 1.0, 4.0]; kernel=:b5,
+                                            bc=:quadratic, lazy)
+            @test isapprox(itp(0.5), 0.25; atol=1e-12)
+            @test isapprox(itp(1.5), 2.25; atol=1e-12)
+            # a kernel without ghost points reads none
+            itp = convolution_interpolation([0.0, 1.0], [1.0, 2.0]; kernel=:a1,
+                                            bc=:quadratic, lazy)
+            @test itp(0.5) ≈ 1.5
+            # a misspelt rule, on both sides or on one
+            for kernel in (:a1, :b5), bc in (:quadratc, (:poly, :quadratc))
+                @test_throws "Unknown boundary condition :quadratc" convolution_interpolation(
+                    0.0:9.0, ones(10); kernel, bc, lazy)
+            end
+        end
+    end
 end

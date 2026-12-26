@@ -1,2 +1,5 @@
 Manifest.toml
 local_testing/
+
+# Lean build products
+formal/.lake/

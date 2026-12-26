@@ -1,0 +1,9 @@
+name = "ConvolutionKernels"
+version = "0.1.0"
+defaultTargets = ["ConvolutionKernels"]
+
+[leanOptions]
+autoImplicit = false
+
+[[lean_lib]]
+name = "ConvolutionKernels"

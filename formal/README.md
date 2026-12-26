@@ -14,19 +14,27 @@ For each of the kernels `:a1`, `:a3`, `:a4`, `:a5`, `:a7`, `:b5`, `:b7`, `:b9`, 
 
 For the linear and quadratic boundary conditions, the highest degree for which they are exact is proved as well.
 
-The proved values are listed in [Certificates.lean](ConvolutionKernels/Certificates.lean).
+## The error term
+
+Lean also computes the leading error term of each kernel from the same coefficients. Away from the boundary, the interpolant minus the function is
+
+    E(t) * h^n * f^(n)(x) + terms of higher order in h
+
+where `n` is the order of the kernel, `h` is the grid spacing, `f^(n)` is the derivative of order `n`, and `t` is the position of `x` within its grid cell, from 0 to 1. E is an exact polynomial. For linear interpolation it is the well-known `t * (1 - t) / 2`.
 
 ## What is not proved
 
-- The step from these properties to the behaviour of the interpolant, such as the error bound that follows from the order. This is standard mathematics, but it is not yet formalized here.
+- The step from these properties to the behaviour of the interpolant, including the Taylor expansion behind the error term. This is standard mathematics, but it is not yet formalized here.
 - Floating-point rounding, and the Julia code that evaluates the kernels.
 - Nonuniform grids, and the kernel `:a0`.
 
 ## Files
 
+- `certificate.toml` lists the results for each kernel, in a form that other programs can read.
 - `ConvolutionKernels/Checks.lean` defines the properties. Read this file to see exactly what is claimed.
 - `ConvolutionKernels/Certificates.lean` states the values for each kernel, together with their proofs.
 - `ConvolutionKernels/Coefficients/` holds the generated coefficients, which are not edited by hand.
+- `WriteCertificate.lean` writes `certificate.toml` from the proved certificates.
 
 ## Checking the proofs
 
@@ -36,6 +44,13 @@ Install [Lean](https://lean-lang.org/install/), and run this in the `formal` fol
 
 The build fails if any proof fails, is left out, or relies on anything beyond the three standard axioms of Lean.
 
-To check that the coefficients still agree with the package, run this in the root of the repository:
+## After a change to a kernel or a ghost point matrix
 
-    julia --project=. gen/generate_lean_coefficients.jl --check
+Generate the coefficients again, in the root of the repository:
+
+    julia --project=. gen/generate_lean_coefficients.jl
+
+Then check the proofs and write the certificate again, in the `formal` folder:
+
+    lake build
+    lake env lean --run WriteCertificate.lean

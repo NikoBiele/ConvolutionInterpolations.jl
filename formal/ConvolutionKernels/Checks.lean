@@ -90,6 +90,21 @@ polynomial of degree below `n`, which makes the interpolation accurate to order 
 def hasOrder (K : List Poly) (n : Nat) : Bool :=
   (List.range n).all fun m => isDiscreteMomentExact K m
 
+/-- The leading error term of a kernel of order `n`, as a polynomial E in the position `t`
+of `x` within its grid cell. With the grid spacing `h`, the interpolant minus `f` at `x` is
+`E(t) * h^n * f^(n)(x)`, where `f^(n)` is the derivative of order `n`, plus terms of higher
+order in `h`. When `f` is a polynomial of degree `n` those terms vanish, and E gives the
+whole error. It comes from the Taylor series of `f` around `x`: the terms below `n` cancel,
+and E is the discrete moment `n` times `(-1)^n / n!`. -/
+def errorTerm (K : List Poly) (n : Nat) : Poly :=
+  let factorial : Rat := (List.range n).foldl (fun product k => product * (k + 1 : Nat)) 1
+  let scaled := (discreteMoment K n).map fun coef => (-1)^n * coef / factorial
+  -- leave out the zeros at the end
+  (scaled.reverse.dropWhile fun coef => coef == 0).reverse
+
+/-- Linear interpolation has the error term known from textbooks, `t * (1 - t) / 2`. -/
+example : errorTerm [[1, -1]] 2 = [0, 1 / 2, -1 / 2] := by decide +kernel
+
 /-! ## Moments -/
 
 /-- The integral of `s^m * K(s)` over the whole line. The two halves cancel for odd `m` and

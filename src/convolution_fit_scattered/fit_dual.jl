@@ -25,21 +25,28 @@
 # works in two steps.
 #
 # 1. A surrogate penalty M that can be inverted: on each axis the modes V diagonalise G[q]
-#    and G[0] together, and M keeps of P only its diagonal in the tensor product of those
-#    modes. M has the null space of P, the polynomials that the q-th differences do not see
-#    (the tail T), and the same behaviour at the faces of the box. With Z an orthonormal
-#    basis of the data vectors orthogonal to the tail at the data points, the grid of least
-#    M that reproduces the data is
+#    and G[0] together, and M is diagonal in the tensor product of those modes. The
+#    polynomials that the q-th differences do not see, the null space of P, are kept apart
+#    as the tail T. With Z an orthonormal basis of the data vectors orthogonal to the tail
+#    at the data points, the grid of least M that reproduces the data is
 #
 #        (Z' A M⁺ A' Z) y = Z' f,    c1 = M⁺ A' Z y,
 #        c = c1 + T b,    b from A T b = f - A c1.
 #
-#    The dense system has one unknown per data point (less the tail). A M⁺ A' is assembled
-#    one data point at a time: the column of a point is a tensor product in the modes, so
-#    it is formed there directly, taken back to the grid and sampled at the points. The
-#    tail is then projected out of the finished matrix, which is factorized once, by
+#    The dense system has one unknown per data point (less the tail). The weights of M⁺,
+#    and with them the assembly of A M⁺ A', depend on the dimension:
+#
+#    - Up to 3D M keeps the diagonal of P in the modes. The matrix is assembled one data
+#      point at a time: the column of a point is a tensor product in the modes, so it is
+#      formed there directly, taken back to the grid and sampled at the points.
+#    - From 4D those passes over the grid would be most of the fit. The weights of M⁺ are
+#      then a short sum of products over the axes, a sum of Gaussians, and every entry of
+#      the matrix follows from the two points alone, without the grid
+#      (fit_dual_gaussian.jl). The iteration of step 2 takes a few more steps for it.
+#
+#    The tail is then projected out of the finished matrix, which is factorized once, by
 #    Cholesky. Nothing of size unknowns x points is stored: the memory is the dense system,
-#    8 bytes times the square of the point count, plus two grid vectors per thread.
+#    8 bytes times the square of the point count, plus a number of grid vectors.
 #
 # 2. Conjugate gradients on P itself, over the grids that reproduce the data, preconditioned
 #    by M: every iteration applies P once and solves once more with the factorized dense
@@ -48,13 +55,13 @@
 #
 # The weight of a mode in M⁺ falls with its roughness to the power q, so on a grid with many
 # knots per axis the smoothest modes outweigh the roughest by more than double precision can
-# carry. From 2D the weights are therefore limited to a ratio of _DUAL_WEIGHT_RATIO. That
-# alters M, the preconditioner, on a few smooth modes; the iteration still converges to the
-# minimum of P.
+# carry. In 2D and 3D the weights are therefore limited to a ratio of _DUAL_WEIGHT_RATIO,
+# and from 4D the width of the Gaussians is limited. That alters M, the preconditioner, on a
+# few smooth modes; the iteration still converges to the minimum of P.
 #
 # The result reproduces the data to rounding and agrees with the sparse solvers.
 
-# largest ratio between two weights of the inverse surrogate penalty (2D and up)
+# largest ratio between two weights of the inverse surrogate penalty (2D and 3D)
 const _DUAL_WEIGHT_RATIO = 1e10
 const _DUAL_CG_ITERS     = 60     # most conjugate-gradient iterations on the true penalty
 const _DUAL_CG_TOL       = 1e-6   # relative residual at which the iteration stops
@@ -270,14 +277,17 @@ end
 
 """The factorized dense system `Z' A M⁺ A' Z` of the dual solver: its Cholesky factor, or
 its LU where rounding denies the Cholesky a pivot; `nothing` if it is singular. `A M⁺ A'`
-is assembled over the threads for all data points. The tail is then projected out on both
-sides, which leaves the system in the trailing block of the matrix, and that block is
-factorized where it sits."""
+is assembled over the threads for all data points: from the sum of Gaussians where
+`sys.gaussian` holds one, and with a pass over the grid for every point where it is
+`nothing`. The tail is then projected out on both sides, which leaves the system in the
+trailing block of the matrix, and that block is factorized where it sits."""
 function _dual_factorize(sys, ::Type{F}) where {F}
     Np = size(sys.A, 1)
     K = Matrix{F}(undef, Np, Np)
     ntasks = min(Threads.nthreads(), Np)
-    if ntasks == 1
+    if sys.gaussian !== nothing
+        _dual_gaussian_assemble!(K, sys.U, sys.gaussian.coefs, sys.gaussian.factors)
+    elseif ntasks == 1
         _dual_assemble_points!(K, 1:Np, sys)
     else
         per_task = cld(Np, ntasks)
@@ -522,14 +532,22 @@ function _scattered_dual(pts::AbstractMatrix{F}, fs::Vector{Vector{F}},
                             "with q = $q (the polynomials the roughness measure does not " *
                             "see); got $Np. Use solver = :cholesky, or a lower q."))
 
+    # the weights of the inverse surrogate penalty, one per tensor mode
+    gaussian = nothing
     if D == 1
         # no iteration follows in 1D: the weights stay exact
-        ratio = Inf
+        w_inv = _dual_inverse_weights(w, Inf)
+    elseif D <= 3
+        w_inv = _dual_inverse_weights(w, _DUAL_WEIGHT_RATIO)
     else
-        ratio = _DUAL_WEIGHT_RATIO
+        # from 4D a pass over the grid for every data point would be most of the fit: the
+        # weights are a sum of Gaussians, whose dense system needs no grid
+        coefs, factors = _dual_gaussian_factors(modes, q, F)
+        gaussian = (coefs = coefs, factors = factors)
+        w_inv = _dual_gaussian_weights(coefs, factors)
     end
     # the weights of every point along each axis, in the modes of that axis (knots x
-    # points): the column of a point in the dense system starts from their tensor product
+    # points): the dense system is built from their products over the axes
     U = Vector{Matrix{F}}(undef, D)
     for d in 1:D
         A_d = _scattered_axis_collocation(view(pts, d, :), kernels[d], axes[d])
@@ -539,7 +557,7 @@ function _scattered_dual(pts::AbstractMatrix{F}, fs::Vector{Vector{F}},
            V = ntuple(d -> modes[d].V, D),                # grid to modes, as a right factor
            # modes to grid, as a right factor
            Vt = ntuple(d -> Matrix(transpose(modes[d].V)), D),
-           U = U, w_inv = _dual_inverse_weights(w, ratio), n_int = n_int)
+           U = U, w_inv = w_inv, gaussian = gaussian, n_int = n_int)
     M = length(fs)
     K_fac = _dual_factorize(sys, F)
     if K_fac === nothing

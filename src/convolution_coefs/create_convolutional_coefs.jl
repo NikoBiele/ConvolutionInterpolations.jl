@@ -101,11 +101,16 @@ This is the main entry point for boundary condition application.
 **For higher-order kernels (`:a3`, `:a4`, `:b5`, etc.):**
 1. Allocates an expanded array with space for ghost points
 2. Copies interior values to the center
-3. Applies boundary conditions dimension-by-dimension using a preallocated workspace
+3. Applies boundary conditions dimension-by-dimension using preallocated scratch arrays
 4. Returns the complete coefficient array ready for convolution
 
 The dimension-by-dimension approach ensures proper corner and edge treatment in
 multidimensional cases.
+
+In two or more dimensions the ghost points of many neighbouring lines are filled at a time
+(`fill_ghost_points_blocked!`). In one dimension, and for the Gaussian kernel, they are
+filled one line at a time (`apply_boundary_conditions_for_dim!`). The ghost values are the
+same either way.
 
 # Examples
 ```julia
@@ -142,14 +147,30 @@ function create_convolutional_coefs(vs::AbstractArray{T,N}, h::NTuple{N,T},
     inner_indices = ntuple(d -> (1+(eqs[d]-1)):(new_dims[d]-(eqs[d]-1)), N)
     c[inner_indices...] = vs
 
-    max_eqs = maximum(eqs)
-    max_dim_size = maximum(size(vs))
-    workspace = BoundaryWorkspace(T, Val(N), max_eqs, max_dim_size)
-
-    for fixed_dim in 1:N
-        apply_boundary_conditions_for_dim!(c, vs, fixed_dim, h, eqs[fixed_dim], kernel_bc,
-                                           kernel_types[fixed_dim], workspace, size(vs),
-                                           periods[fixed_dim], Val(UG))
+    if N == 1 || UG
+        # a single line, or the ghost rule of the Gaussian: one line at a time
+        max_eqs = maximum(eqs)
+        max_dim_size = maximum(size(vs))
+        workspace = BoundaryWorkspace(T, Val(N), max_eqs, max_dim_size)
+        for dim in 1:N
+            apply_boundary_conditions_for_dim!(c, vs, dim, h, eqs[dim], kernel_bc,
+                                               kernel_types[dim], workspace, size(vs),
+                                               periods[dim], Val(UG))
+        end
+    else
+        # many neighbouring lines at a time, with the same ghost values; the buffers hold
+        # the values that the dimension with the deepest rule reads
+        depth = maximum(
+            d -> eqs[d] > 1 ? _detect_depth(kernel_types[d], eqs[d]) : 0, 1:N)
+        buffers = BlockBuffers(T, depth)
+        for dim in 1:N
+            if kernel_bc[dim] == (:periodic, :periodic)
+                fill_ghost_points_periodic!(c, dim, eqs[dim], size(vs, dim), periods[dim])
+            else
+                fill_ghost_points_blocked!(c, dim, eqs, kernel_bc[dim], kernel_types[dim],
+                                           buffers)
+            end
+        end
     end
     return c
 end

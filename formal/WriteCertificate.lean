@@ -28,12 +28,9 @@ def tomlRational (x : Rat) : String :=
 def tomlPoly (p : Poly) : String :=
   tomlList (p.map tomlRational)
 
-/-- A ghost point matrix, one row per line. -/
-def tomlGhosts (G : List (List Int)) : String :=
-  if G.isEmpty then
-    "[]"
-  else
-    tomlLines (G.map fun row => tomlList (row.map toString))
+/-- The number of data values a ghost point matrix reads, zero for an empty matrix. -/
+def ghostWidth (G : List (List Int)) : Nat :=
+  (G.headD []).length
 
 /-- The entry of one kernel. -/
 def tomlKernel (c : KernelCertificate) : String :=
@@ -44,25 +41,27 @@ def tomlKernel (c : KernelCertificate) : String :=
     s!"order = {c.order}",
     s!"max_derivative = {c.maxDerivative}",
     s!"first_nonzero_moment = {c.firstMoment}",
+    s!"narrow_ghost_width = {ghostWidth c.narrowGhosts}",
+    s!"wide_ghost_width = {ghostWidth c.wideGhosts}",
     s!"error_term = {tomlPoly (errorTerm c.pieces c.order)}",
-    s!"pieces = {tomlLines (c.pieces.map tomlPoly)}",
-    s!"ghosts = {tomlGhosts c.ghosts}" ]
+    s!"pieces = {tomlLines (c.pieces.map tomlPoly)}" ]
 
-/-- The entry of one ghost point rule. -/
-def tomlGhostRule (c : GhostCertificate) : String :=
+/-- The entry of one ghost point matrix. -/
+def tomlGhostMatrix (c : GhostCertificate) : String :=
   "\n".intercalate [
-    "[[ghost_rule]]",
-    s!"name = \"{c.name}\"",
-    s!"exact_degree = {c.exactBelow - 1}",
-    s!"ghosts = {tomlGhosts c.ghosts}" ]
+    "[[ghost_matrix]]",
+    s!"width = {c.width}",
+    s!"exact_degree = {c.width - 1}",
+    s!"weights = {tomlLines (c.ghosts.map fun row => tomlList (row.map toString))}" ]
 
 /-- The whole file. -/
 def certificateFile : String :=
   let header := "\n".intercalate [
     "# The proved properties of the kernels of ConvolutionInterpolations.jl.",
     "# Written by formal/WriteCertificate.lean. Do not edit.",
+    "# A ghost width is the number of data values a ghost point matrix reads.",
     s!"lean_version = \"{Lean.versionString}\"" ]
-  let entries := kernelCertificates.map tomlKernel ++ ghostCertificates.map tomlGhostRule
+  let entries := kernelCertificates.map tomlKernel ++ ghostCertificates.map tomlGhostMatrix
   "\n\n".intercalate (header :: entries) ++ "\n"
 
 def main : IO Unit := do

@@ -20,8 +20,10 @@ structure KernelCertificate where
   name : String
   /-- The generated pieces of the kernel. -/
   pieces : List Poly
-  /-- The generated matrix of the polynomial ghost point rule, empty if none is needed. -/
-  ghosts : List (List Int)
+  /-- The generated ghost point matrix of `bc = :poly`, empty if none is needed. -/
+  narrowGhosts : List (List Int)
+  /-- The generated ghost point matrix of `bc = :detect`, empty if none is needed. -/
+  wideGhosts : List (List Int)
   /-- The number of continuous derivatives. -/
   continuity : Nat
   /-- The order of accuracy. -/
@@ -43,34 +45,41 @@ structure KernelCertificate where
   hasMoments : hasMoments pieces firstMoment = true := by decide +kernel
   /-- The moment `firstMoment` is not zero. -/
   hasNoMoreMoments : (moment pieces firstMoment == 0) = false := by decide +kernel
-  /-- There is a row for every ghost point the kernel reaches. -/
-  hasEnoughGhosts : pieces.length <= ghosts.length + 1 := by decide +kernel
-  /-- The ghost values are exact for every polynomial the kernel reproduces. -/
-  ghostsKeepOrder : areGhostsExact ghosts order = true := by decide +kernel
+  /-- Both matrices have a row for every ghost point the kernel reaches. -/
+  hasEnoughNarrowGhosts : pieces.length <= narrowGhosts.length + 1 := by decide +kernel
+  hasEnoughWideGhosts : pieces.length <= wideGhosts.length + 1 := by decide +kernel
+  /-- The narrow ghost values are exact for every polynomial the kernel reproduces, which
+  keeps the order of the kernel up to the boundary. -/
+  narrowKeepsOrder : areGhostsExact narrowGhosts order = true := by decide +kernel
+  /-- The wide ghost values are exact for one degree more, which also keeps the leading
+  error term of the kernel up to the boundary. -/
+  wideKeepsErrorTerm : areGhostsExact wideGhosts (order + 1) = true := by decide +kernel
 
 /-- The highest derivative the package allows for the kernel. -/
 def KernelCertificate.maxDerivative (c : KernelCertificate) : Nat :=
   ConvolutionKernels.maxDerivative c.continuity c.order
 
-/-- The proved properties of a ghost point rule that is the same for all kernels. -/
+/-- The proved properties of a ghost point matrix. The one that reads two data values is the
+rule of `bc = :linear`, and the one that reads three is the rule of `bc = :quadratic`. -/
 structure GhostCertificate where
-  /-- The name of the boundary condition in the package. -/
-  name : String
-  /-- The generated matrix of the rule. -/
+  /-- The number of data values the matrix reads. -/
+  width : Nat
+  /-- The generated matrix. -/
   ghosts : List (List Int)
-  /-- The ghost values are exact for polynomials of degree below this number. -/
-  exactBelow : Nat
-  /-- The ghost values are exact for these polynomials. -/
-  isExact : areGhostsExact ghosts exactBelow = true := by decide +kernel
+  /-- Every row has one weight per data value. -/
+  hasWidth : (ghosts.all fun row => row.length == width) = true := by decide +kernel
+  /-- The ghost values are exact for polynomials of degree below the width. -/
+  isExact : areGhostsExact ghosts width = true := by decide +kernel
   /-- The ghost values are not exact for one degree more. -/
-  isNotExactBeyond : areGhostsExact ghosts (exactBelow + 1) = false := by decide +kernel
+  isNotExactBeyond : areGhostsExact ghosts (width + 1) = false := by decide +kernel
 
 /-! ## The kernels -/
 
 def a1Certificate : KernelCertificate where
   name := "a1"
   pieces := a1
-  ghosts := []
+  narrowGhosts := []
+  wideGhosts := []
   continuity := 0
   order := 2
   firstMoment := 2
@@ -78,7 +87,8 @@ def a1Certificate : KernelCertificate where
 def a3Certificate : KernelCertificate where
   name := "a3"
   pieces := a3
-  ghosts := a3Ghosts
+  narrowGhosts := a3NarrowGhosts
+  wideGhosts := a3WideGhosts
   continuity := 1
   order := 3
   firstMoment := 4
@@ -86,7 +96,8 @@ def a3Certificate : KernelCertificate where
 def a4Certificate : KernelCertificate where
   name := "a4"
   pieces := a4
-  ghosts := a4Ghosts
+  narrowGhosts := a4NarrowGhosts
+  wideGhosts := a4WideGhosts
   continuity := 1
   order := 4
   firstMoment := 4
@@ -94,7 +105,8 @@ def a4Certificate : KernelCertificate where
 def a5Certificate : KernelCertificate where
   name := "a5"
   pieces := a5
-  ghosts := a5Ghosts
+  narrowGhosts := a5NarrowGhosts
+  wideGhosts := a5WideGhosts
   continuity := 3
   order := 3
   firstMoment := 4
@@ -102,7 +114,8 @@ def a5Certificate : KernelCertificate where
 def a7Certificate : KernelCertificate where
   name := "a7"
   pieces := a7
-  ghosts := a7Ghosts
+  narrowGhosts := a7NarrowGhosts
+  wideGhosts := a7WideGhosts
   continuity := 5
   order := 3
   firstMoment := 4
@@ -110,7 +123,8 @@ def a7Certificate : KernelCertificate where
 def b5Certificate : KernelCertificate where
   name := "b5"
   pieces := b5
-  ghosts := b5Ghosts
+  narrowGhosts := b5NarrowGhosts
+  wideGhosts := b5WideGhosts
   continuity := 3
   order := 6
   firstMoment := 6
@@ -118,7 +132,8 @@ def b5Certificate : KernelCertificate where
 def b7Certificate : KernelCertificate where
   name := "b7"
   pieces := b7
-  ghosts := b7Ghosts
+  narrowGhosts := b7NarrowGhosts
+  wideGhosts := b7WideGhosts
   continuity := 5
   order := 7
   firstMoment := 8
@@ -126,7 +141,8 @@ def b7Certificate : KernelCertificate where
 def b9Certificate : KernelCertificate where
   name := "b9"
   pieces := b9
-  ghosts := b9Ghosts
+  narrowGhosts := b9NarrowGhosts
+  wideGhosts := b9WideGhosts
   continuity := 7
   order := 7
   firstMoment := 8
@@ -134,7 +150,8 @@ def b9Certificate : KernelCertificate where
 def b11Certificate : KernelCertificate where
   name := "b11"
   pieces := b11
-  ghosts := b11Ghosts
+  narrowGhosts := b11NarrowGhosts
+  wideGhosts := b11WideGhosts
   continuity := 9
   order := 7
   firstMoment := 8
@@ -142,7 +159,8 @@ def b11Certificate : KernelCertificate where
 def b13Certificate : KernelCertificate where
   name := "b13"
   pieces := b13
-  ghosts := b13Ghosts
+  narrowGhosts := b13NarrowGhosts
+  wideGhosts := b13WideGhosts
   continuity := 11
   order := 7
   firstMoment := 8
@@ -152,20 +170,16 @@ def kernelCertificates : List KernelCertificate := [
   a1Certificate, a3Certificate, a4Certificate, a5Certificate, a7Certificate,
   b5Certificate, b7Certificate, b9Certificate, b11Certificate, b13Certificate ]
 
-/-! ## The ghost point rules -/
+/-! ## The ghost point matrices -/
 
-def linearCertificate : GhostCertificate where
-  name := "linear"
-  ghosts := linearGhosts
-  exactBelow := 2
-
-def quadraticCertificate : GhostCertificate where
-  name := "quadratic"
-  ghosts := quadraticGhosts
-  exactBelow := 3
-
-/-- The certificates of the rules that are the same for all kernels. -/
-def ghostCertificates : List GhostCertificate := [linearCertificate, quadraticCertificate]
+/-- The certificates of all ghost point matrices. -/
+def ghostCertificates : List GhostCertificate := [
+  { width := 2, ghosts := ghosts2 },
+  { width := 3, ghosts := ghosts3 },
+  { width := 4, ghosts := ghosts4 },
+  { width := 6, ghosts := ghosts6 },
+  { width := 8, ghosts := ghosts8 },
+  { width := 9, ghosts := ghosts9 } ]
 
 /-! ## What the proofs rest on
 

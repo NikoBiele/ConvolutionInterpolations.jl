@@ -1,23 +1,27 @@
-# The polynomial ghost matrix of a kernel as a compile-time constant, so evaluation does no
-# Dict lookup. Kernels without ghost points (:a0, :a1, eqs = 1) get the linear matrix, which
-# is never read: their stencil never reaches past the domain.
-@generated function _poly_ghost_matrix(::Val{kernel}) where {kernel}
-    g = haskey(POLYNOMIAL_GHOST_COEFFS, kernel) ? POLYNOMIAL_GHOST_COEFFS[kernel] :
-        LINEAR_GHOST_MATRIX
-    return :($g)
+# The narrow and the wide polynomial ghost matrix of a kernel (`GHOST_WIDTHS`) as
+# compile-time constants, so evaluation does no Dict lookup. Kernels without ghost points
+# (:a0, :a1, eqs = 1) get the linear matrix, which is never read: their stencil never
+# reaches past the domain.
+@generated function _poly_ghost_matrices(::Val{kernel}) where {kernel}
+    if !haskey(GHOST_WIDTHS, kernel)
+        return :(($LINEAR_GHOST_MATRIX, $LINEAR_GHOST_MATRIX))
+    end
+    narrow = GHOST_MATRICES[GHOST_WIDTHS[kernel].narrow]
+    wide = GHOST_MATRICES[GHOST_WIDTHS[kernel].wide]
+    return :(($narrow, $wide))
 end
 
 # Eager's ghost rule for one side of one axis (see `create_convolutional_coefs`), always as
 # (matrix, detect, reach) so that tuples of rules have one concrete type: the ghost matrix,
-# or for :detect the polynomial matrix with detect = true (then decided per line between it
-# and the linear matrix); and how many interior values along the axis, from the boundary
-# inward, the rule reads. `poly` is the kernel's polynomial ghost matrix
-# (`_poly_ghost_matrix`).
-function _lazy_side_rule(bc::Symbol, poly::Matrix{Int}, n::Int, eqs::Int)
+# with detect = true for :detect (then decided per line between it and the linear matrix);
+# and how many interior values along the axis, from the boundary inward, the rule reads.
+# `narrow` and `wide` are the kernel's polynomial ghost matrices (`_poly_ghost_matrices`).
+function _lazy_side_rule(bc::Symbol, narrow::Matrix{Int}, wide::Matrix{Int}, n::Int,
+                         eqs::Int)
     # no ghost points on this axis: never used
     eqs == 1 && return LINEAR_GHOST_MATRIX, false, 0
     # too few values for the polynomial matrix
-    few_points = n < size(poly, 2)
+    few_points = n < size(narrow, 2)
     if bc === :linear
         return LINEAR_GHOST_MATRIX, false, size(LINEAR_GHOST_MATRIX, 2)
     elseif bc === :quadratic
@@ -26,10 +30,11 @@ function _lazy_side_rule(bc::Symbol, poly::Matrix{Int}, n::Int, eqs::Int)
     elseif few_points
         return LINEAR_GHOST_MATRIX, false, size(LINEAR_GHOST_MATRIX, 2)
     elseif bc === :poly
-        return poly, false, size(poly, 2)
+        return narrow, false, size(narrow, 2)
     # decided per line; eager reads m values
     elseif bc === :detect
-        return poly, true, min(n, max(size(poly, 2) + 3, eqs))
+        m = min(n, max(size(narrow, 2) + 3, eqs))
+        return detect_ghost_matrix(narrow, wide, n), true, m
     else
         throw(ArgumentError("unsupported boundary condition: $bc"))
     end
@@ -38,7 +43,7 @@ end
 # Eager's :detect decision for one line: the m values nearest the boundary, in increasing
 # index order as eager stores its slice, mean-centered exactly as eager centers them, then
 # the same guard. `inward(p)` is the value p steps from the boundary (p = 1 at the boundary
-# itself).
+# itself), and `poly` the kernel's narrow matrix.
 function _lazy_detect(slice::Vector{T}, inward, m::Int, left::Bool, poly::AbstractMatrix,
                       eqs::Int) where {T}
     length(slice) < m && resize!(slice, m)                # grown on first use only
@@ -96,11 +101,10 @@ function _lazy_fill_patch(itp::ConvolutionInterpolation{T,N}, pos::NTuple{N,Int}
     periodic = ntuple(d -> itp.bc[d] == (:periodic, :periodic), Val(N))
     # eager's ghost rule of both boundaries of every axis (a side the stencil doesn't reach
     # is never used, nor is the rule of a periodic axis, which reads no interior values)
-    rule_left  = ntuple(d -> _lazy_axis_rule(itp.bc[d][1], periodic[d],
-                                             _poly_ghost_matrix(Val(ksym[d])),
+    matrices = ntuple(d -> _poly_ghost_matrices(Val(ksym[d])), Val(N))   # (narrow, wide)
+    rule_left  = ntuple(d -> _lazy_axis_rule(itp.bc[d][1], periodic[d], matrices[d]...,
                                              n[d], eqs[d]), Val(N))
-    rule_right = ntuple(d -> _lazy_axis_rule(itp.bc[d][2], periodic[d],
-                                             _poly_ghost_matrix(Val(ksym[d])),
+    rule_right = ntuple(d -> _lazy_axis_rule(itp.bc[d][2], periodic[d], matrices[d]...,
                                              n[d], eqs[d]), Val(N))
 
     # patch box per axis: the stencil, widened to the interior values the ghost rules read
@@ -145,7 +149,9 @@ function _lazy_fill_patch(itp::ConvolutionInterpolation{T,N}, pos::NTuple{N,Int}
             inward(p) = @inbounds buf[base + ((left ? p : n[d] - p + 1) - lo[d]) * sd]
             # :detect: eager's per-line decision
             g = if detect
-                _lazy_detect(slice, inward, reach, left, matrix, eqs[d]) ? matrix : linear
+                # the test looks at the kernel's narrow matrix
+                accepted = _lazy_detect(slice, inward, reach, left, matrices[d][1], eqs[d])
+                accepted ? matrix : linear
             else
                 matrix
             end
@@ -164,11 +170,12 @@ end
 # Eager's ghost rule for one side of one axis, as `_lazy_side_rule` returns it. A periodic
 # axis has no rule to apply: the entry only keeps the tuple of rules concretely typed, and
 # its reach of zero leaves the patch at the stencil.
-function _lazy_axis_rule(bc::Symbol, periodic::Bool, poly::Matrix{Int}, n::Int, eqs::Int)
+function _lazy_axis_rule(bc::Symbol, periodic::Bool, narrow::Matrix{Int},
+                         wide::Matrix{Int}, n::Int, eqs::Int)
     if periodic
         return LINEAR_GHOST_MATRIX, false, 0
     end
-    return _lazy_side_rule(bc, poly, n, eqs)
+    return _lazy_side_rule(bc, narrow, wide, n, eqs)
 end
 
 # The positions along one axis of the patch that are read from the data: those inside the

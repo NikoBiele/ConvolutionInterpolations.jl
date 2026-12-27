@@ -326,13 +326,18 @@ function apply_boundary_conditions_for_dim!(c::AbstractArray{T,N}, vs::AbstractA
 
     ghost_matrix = UG ? nothing : get_polynomial_ghost_coeffs(:not_used, kernel_type)
     n_dim        = size(vs, dim)
+    # the matrix for data that pass the :detect test; the test looks at ghost_matrix
+    detect_matrix = UG ? nothing :
+        detect_ghost_matrix(ghost_matrix, GHOST_MATRICES[GHOST_WIDTHS[kernel_type].wide],
+                            n_dim)
     n_interior   = UG ? eqs : size(ghost_matrix, 2)
     few_points   = n_dim < n_interior
     num_ghost    = eqs - 1
     hd           = h[dim]
 
-    # Window actually read: guard needs n_interior+3, the Gaussian fit needs
-    # up to eqs, the linear/quadratic matrices need <= 3.
+    # Window actually read: guard needs n_interior+3, which also covers the wide
+    # matrix, the Gaussian fit needs up to eqs, the linear/quadratic matrices
+    # need <= 3.
     m = min(n_dim, max(n_interior + 3, eqs))
 
     # slice_offset[j] is a step of (j-1) along dim; only m are needed now.
@@ -380,7 +385,8 @@ function apply_boundary_conditions_for_dim!(c::AbstractArray{T,N}, vs::AbstractA
         end
 
         if use_polynomial_left
-            fill_ghost_points_polynomial!(c, idx, c_offset_view, ghost_matrix, y_mean,
+            bc_matrix = bcL === :detect ? detect_matrix : ghost_matrix
+            fill_ghost_points_polynomial!(c, idx, c_offset_view, bc_matrix, y_mean,
                                           slice_view, :left, eqs, workspace)
         elseif UG
             fill_ghost_points_gaussian!(T, c, idx, c_offset_view, slice_view, y_mean, eqs,
@@ -434,7 +440,8 @@ function apply_boundary_conditions_for_dim!(c::AbstractArray{T,N}, vs::AbstractA
         end
 
         if use_polynomial_right
-            fill_ghost_points_polynomial!(c, idx, c_offset_view, ghost_matrix, y_mean,
+            bc_matrix = bcR === :detect ? detect_matrix : ghost_matrix
+            fill_ghost_points_polynomial!(c, idx, c_offset_view, bc_matrix, y_mean,
                                           slice_view, :right, eqs, workspace)
         elseif UG
             fill_ghost_points_gaussian!(T, c, idx, c_offset_view, slice_view, y_mean, eqs,

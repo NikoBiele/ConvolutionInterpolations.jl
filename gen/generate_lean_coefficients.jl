@@ -81,31 +81,31 @@ end
 """
     lean_ghosts()
 
-The Lean file with the ghost point matrices: the linear and quadratic rules, and the
-polynomial rule of every kernel that has ghost points.
+The Lean file with the ghost point matrices, one for every number of data values they read,
+and the narrow and the wide matrix of every kernel that has ghost points.
 """
 function lean_ghosts()
-    # name in Lean => matrix, one row per ghost point
-    rules = Pair{String,Matrix{Int}}[
-        "linearGhosts" => ConvolutionInterpolations.LINEAR_GHOST_MATRIX,
-        "quadraticGhosts" => ConvolutionInterpolations.QUADRATIC_GHOST_MATRIX]
+    io = IOBuffer()
+    print(io, lean_header("The ghost point matrices of ConvolutionInterpolations.jl."))
+    println(io, "\n/-! `ghostsN` is the matrix that reads `N` data values. Entry `i` of")
+    println(io, "row `j`, both counted from zero, is the weight of the data value `i`")
+    println(io, "steps inside the boundary, for the ghost point `j + 1` steps outside. -/")
+    matrices = ConvolutionInterpolations.GHOST_MATRICES
+    for width in sort(collect(keys(matrices)))
+        rows = ["  [" * join(row, ", ") * "]" for row in eachrow(matrices[width])]
+        println(io, "\ndef ghosts$width : List (List Int) := [")
+        println(io, join(rows, ",\n"), " ]")
+    end
+
+    println(io, "\n/-! The matrices of every kernel: the narrow one is used by")
+    println(io, "`bc = :poly`, and the wide one by `bc = :detect`. -/\n")
     for kernel in LEAN_KERNELS
         # :a1 needs no ghost points
         if kernel != :a1
-            matrix = ConvolutionInterpolations.POLYNOMIAL_GHOST_COEFFS[kernel]
-            push!(rules, "$(kernel)Ghosts" => matrix)
+            widths = ConvolutionInterpolations.GHOST_WIDTHS[kernel]
+            println(io, "def $(kernel)NarrowGhosts := ghosts$(widths.narrow)")
+            println(io, "def $(kernel)WideGhosts := ghosts$(widths.wide)")
         end
-    end
-
-    io = IOBuffer()
-    print(io, lean_header("The ghost point matrices of ConvolutionInterpolations.jl."))
-    println(io, "\n/-! Entry `i` of row `j`, both counted from zero, is the weight of the")
-    println(io, "data value `i` steps inside the boundary, for the ghost point `j + 1`")
-    println(io, "steps outside it. -/")
-    for (name, matrix) in rules
-        rows = ["  [" * join(row, ", ") * "]" for row in eachrow(matrix)]
-        println(io, "\ndef $name : List (List Int) := [")
-        println(io, join(rows, ",\n"), " ]")
     end
     println(io, "\nend ConvolutionKernels")
     return String(take!(io))

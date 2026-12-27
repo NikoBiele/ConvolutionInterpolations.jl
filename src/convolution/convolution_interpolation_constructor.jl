@@ -51,7 +51,7 @@ or all `:a1`; antiderivatives and lazy ghosts are not available there.
   fly during evaluation near boundaries, with exactly the values eager expansion would
   store. When `false`, all ghost points are expanded at construction. The default,
   `nothing`, chooses lazy mode when eager expansion would build more than 2²⁷ coefficients
-  (1 GiB in `Float64`) or compute more than 2²⁴ ghost points (roughly a second of
+  (1 GiB in `Float64`) or compute more than 2²⁴ ghost points (a fraction of a second of
   construction) and there are no antiderivatives, and eager mode otherwise. Automatically
   disabled for `:a0` and `:a1`, and not available on nonuniform grids.
 - `fast::Bool=true`: Whether antiderivatives store their region tails at construction (the
@@ -330,13 +330,29 @@ function _check_grid(knots::NTuple{N,AbstractVector},
             throw(ArgumentError("at least 2 knots are needed along dimension $d, got $n."))
         end
         # a NaN fails every comparison, and an infinite knot can only be the first or last
-        increasing = all(i -> x[i] < x[i+1], 1:n-1)
-        if !increasing || !isfinite(x[1]) || !isfinite(x[n])
+        if !_strictly_increasing(x) || !isfinite(x[1]) || !isfinite(x[n])
             throw(ArgumentError("knots must be finite and strictly increasing along " *
                                 "dimension $d."))
         end
     end
     return nothing
+end
+
+"""
+    _strictly_increasing(x::AbstractVector)
+
+Whether every element of `x` is larger than the one before it. A range computes each element
+when it is read, which would take as long as the rest of the construction in 1D, so its step
+decides where it can: the elements of a range cannot coincide when the step is clear of the
+rounding at its larger end. A range with a smaller step is read like any other vector.
+"""
+_strictly_increasing(x::AbstractVector) = all(i -> x[i] < x[i+1], 1:length(x)-1)
+function _strictly_increasing(x::AbstractRange)
+    largest = float(max(abs(first(x)), abs(last(x))))
+    if step(x) > 4 * eps(largest)
+        return true
+    end
+    return invoke(_strictly_increasing, Tuple{AbstractVector}, x)
 end
 
 # Interpolant on a grid whose axes are all uniform. `periods` is the period per axis in grid

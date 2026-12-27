@@ -80,8 +80,9 @@ handling.
   construction time. When `false`, all ghost points are expanded at construction. The
   default, `nothing`, chooses lazy mode on uniform grids (no antiderivatives) when eager
   expansion would build more than 2²⁷ coefficients (1 GiB in `Float64`) or compute more than
-  2²⁴ ghost points (roughly a second of construction), and eager mode otherwise. Nonuniform
-  grids compute their ghost values at construction, so `lazy=true` is an error there.
+  2²⁴ ghost points (a fraction of a second of construction), and eager mode otherwise.
+  Nonuniform grids compute their ghost values at construction, so `lazy=true` is an error
+  there.
 
 # Returns
 A `ConvolutionExtrapolation` object callable at arbitrary points within (or, depending on

@@ -151,8 +151,29 @@ println("-"^60)
             @test_throws message ConvolutionInterpolation(x_bad, y; kernel=:b5)
             @test_throws message convolution_gaussian(x_bad, y, 0.1)
         end
-        # a decreasing range
-        @test_throws message convolution_interpolation(range(1.0, 0.0, length=41), y)
+        # ranges, whose step decides where it is clear of rounding, and the same knots as a
+        # vector, which is read knot by knot
+        bad_ranges = ["decreasing" => range(1.0, 0.0, length=41),
+                      "constant" => range(1.0, 1.0, length=41),
+                      "step below rounding" => range(1.0, 1.0 + 10 * eps(), length=41),
+                      "infinite step" => StepRangeLen(0.0, Inf, 41)]
+        for (name, x_bad) in bad_ranges
+            println("        - range and vector, ", name)
+            @test_throws message convolution_interpolation(x_bad, y)
+            @test_throws message convolution_interpolation(collect(x_bad), y)
+        end
+        # a step close to rounding is enough as long as the knots increase
+        good_ranges = ["ordinary" => range(0.0, 1.0, length=41),
+                       "large offset" => range(1e9, 1e9 + 1, length=41),
+                       "step close to rounding" => range(1.0, step=2 * eps(), length=41)]
+        for (name, x_good) in good_ranges
+            println("        - range and vector, ", name)
+            for knots in (x_good, collect(x_good))
+                itp = convolution_interpolation(knots, y; kernel=:a3)
+                # the tolerance is for the rounding of the knots at the large offset
+                @test itp(knots[21]) ≈ y[21] atol=1e-6
+            end
+        end
         # a single knot
         @test_throws "at least 2 knots" convolution_interpolation([0.0], [1.0])
         # two knots are enough for the linear kernel

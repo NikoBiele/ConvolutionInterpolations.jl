@@ -83,9 +83,9 @@ const LAZY_MAX_EAGER_COEFFICIENTS = 2^27
     LAZY_MAX_EAGER_GHOSTS
 
 Number of ghost points eager mode would compute above which `lazy=nothing` chooses lazy
-mode, to save construction time: 2²⁴ ghost points, roughly a second of construction (each
-ghost point is a compensated sum over the interior values, plus the `:detect` test of its
-line).
+mode, to save construction time: 2²⁴ ghost points, a fraction of a second of construction
+(each ghost point is a compensated sum over the interior values, plus the `:detect` test of
+its line).
 """
 const LAZY_MAX_EAGER_GHOSTS = 2^24
 

@@ -15,8 +15,8 @@ handling.
 - `kernel::Symbol=:auto`: Convolution kernel to use. The default depends on the dimension,
   to reflect the tensor-product cost: `:b7` in 1-2D, `:b5` in 3D, `:a4` in 4-5D and `:a3`
   above. On a grid with a nonuniform axis the default from 4D is `:n3`.
-  - `a`-series: `:a0` (nearest), `:a1` (linear), `:a3` (cubic), `:a4` (quartic), `:a5`
-    (quintic), `:a7` (septic)
+  - `a`-series: `:a0` (nearest), `:a1` (linear), `:a3` (cubic), `:a4` (cubic, 4th order),
+    `:a5` (quintic), `:a7` (septic)
   - `b`-series: `:b5`, `:b7`, `:b9`, `:b11`, `:b13`
   - `:n3` (cubic): the nonuniform implementation of `:a3`. `:a3` and `:n3` are
     interchangeable — a uniform grid always evaluates with the fast `:a3` kernel, a
@@ -40,11 +40,11 @@ handling.
   are below; giving one on a nonuniform grid is an error.
   - `:detect` tests every line of data at each end. Where the data are smooth enough, the
     ghost values extrapolate a polynomial of a higher degree than the kernel reproduces, so
-    on fine grids the interpolant is as accurate at the ends as in the interior. Elsewhere
+    the error at the ends approaches that of the interior as the grid is refined. Elsewhere
     it uses `:linear`.
-  - `:poly` always extrapolates a polynomial, for `:a4`, `:b5`, `:b9`, `:b11` and `:b13` of
-    a lower degree than `:detect` does. It keeps the order of the kernel up to the ends,
-    but for `:a4` and `:b5` with a larger error there.
+  - `:poly` always extrapolates a polynomial, for `:a4` and the `b` kernels of a lower
+    degree than `:detect` does. It keeps the order of the kernel up to the ends, but for
+    these kernels usually with a larger error there.
   - `:linear` and `:quadratic` extrapolate a polynomial of degree 1 or 2.
   - `:periodic` copies the data one period away (see `period`), so the kernel keeps its
     full accuracy up to the ends of periodic data. It is given for both sides of a
@@ -61,16 +61,17 @@ handling.
 - `derivative::Union{Int,NTuple{N,Int}}=0`: Derivative order to evaluate, one value for all
   dimensions or one per dimension, up to each kernel's limit on the grid of that axis (the
   kernel tables in the README): on a uniform grid 1 for the `a` kernels, 3 for `:b5` and 5
-  for `:b7`-`:b13`; on a nonuniform grid 3, 5, 7, 9 and 11 for `:b5`-`:b13`. The limits
-  follow from the convergence: on a uniform grid the `b` kernels reproduce polynomials
-  through degree 6, so derivative `k` converges at order `7 - k`, and orders above 5 are
-  excluded as sub-second-order; on a nonuniform grid they reproduce their full degree `p`,
-  derivative `k` converges at order `p + 1 - k`, and the limit is the last continuous
-  derivative, `p - 2`. Rounding in the data is amplified by `h^-k` on every grid, so high
-  orders on fine grids need `BigFloat` data. `derivative=-m` evaluates the m-fold
-  antiderivative, anchored at zero (with its first `m - 1` derivatives) at the leftmost
-  interior knot of each integrated axis, on uniform grids only, up to order 2 for
-  `:a0`/`:a1`, 4 for the other `a`-series kernels, 6 for `:b5` and 8 for `:b7`-`:b13`.
+  for `:b7`-`:b13`; on a nonuniform grid 3, 5, 7, 9 and 11 for `:b5`-`:b13`. As a rule,
+  derivative `k` of a kernel of order `n` converges at order `n - k`. On a uniform grid `n`
+  is 6 for `:b5`, whose limit is its last continuous derivative, and 7 for `:b7`-`:b13`,
+  where orders above 5 are excluded as sub-second-order. On a nonuniform grid a `b` kernel
+  of degree `p` has order `p + 1`, and its limit is the last continuous derivative,
+  `p - 2`. The highest derivatives there need very fine grids to reach the rule, and can
+  be closer to second order on coarser ones. Rounding in the data is amplified by `h^-k`
+  on every grid, so high orders on fine grids need `BigFloat` data. `derivative=-m`
+  evaluates the m-fold antiderivative, anchored at zero (with its first `m - 1` derivatives)
+  at the leftmost interior knot of each integrated axis, on uniform grids only, up to order
+  2 for `:a0`/`:a1`, 4 for the other `a`-series kernels, 6 for `:b5` and 8 for `:b7`-`:b13`.
   Orders may be mixed per dimension, e.g. `(-2, 0)` or `(-1, 1)`, with or without stored
   tails (see `fast`).
 - `lazy::Union{Nothing,Bool}=nothing`: When `true`, skip ghost point expansion at

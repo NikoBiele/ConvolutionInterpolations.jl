@@ -59,12 +59,14 @@ end
         println("    - a smooth and an oscillating component under :detect...")
         knots = ntuple(_ -> range(-1.0, 1.0, length = 41), 2)
         smooth, wavy, _ = vector_fields(knots)
-        coefs(v, bc) = convolution_interpolation(knots, v; kernel = :b7, bc = bc,
+        # for :a7 the polynomial rule of :detect is the one of :poly
+        coefs(v, bc) = convolution_interpolation(knots, v; kernel = :a7, bc = bc,
                                                  lazy = false).itp.coefs
         # the two fields separate the rules: the smooth one takes the polynomial rule on
-        # every line, the oscillating one does not
+        # every line, the oscillating one the linear rule
         @test coefs(smooth, :detect) == coefs(smooth, :poly)
-        @test coefs(wavy, :detect) != coefs(wavy, :poly)
+        @test coefs(wavy, :detect) == coefs(wavy, :linear)
+        @test coefs(wavy, :linear) != coefs(wavy, :poly)
         # together in one array, each keeps the rule it has on its own
         both = coefs(SVector{2,Float64}.(smooth, wavy), :detect)
         @test both == SVector{2,Float64}.(coefs(smooth, :detect), coefs(wavy, :detect))

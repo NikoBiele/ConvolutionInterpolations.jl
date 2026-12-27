@@ -21,8 +21,8 @@ or all `:a1`; antiderivatives and lazy ghosts are not available there.
 - `kernel::Symbol=:auto`: Convolution kernel to use. The default depends on the dimension,
   to reflect the tensor-product cost: `:b7` in 1-2D, `:b5` in 3D, `:a4` in 4-5D and `:a3`
   above. On a grid with a nonuniform axis the default from 4D is `:n3`.
-  - `a`-series: `:a0` (nearest), `:a1` (linear), `:a3` (cubic), `:a4` (quartic), `:a5`
-    (quintic), `:a7` (septic)
+  - `a`-series: `:a0` (nearest), `:a1` (linear), `:a3` (cubic), `:a4` (cubic, 4th order),
+    `:a5` (quintic), `:a7` (septic)
   - `b`-series: `:b5`, `:b7`, `:b9`, `:b11`, `:b13`
   - `:n3`: the cubic kernel of nonuniform grids (`:a3` on a uniform grid)
 - `bc=nothing`: Boundary condition for the ghost values at the domain edges: `:detect`,
@@ -39,10 +39,9 @@ or all `:a1`; antiderivatives and lazy ghosts are not available there.
   the data, on a uniform grid. The interpolant stores it in grid spacings, for the periodic
   boundary condition and for periodic extrapolation by `ConvolutionExtrapolation`.
 - `derivative::Union{Int,NTuple{N,Int}}=0`: Derivative order to evaluate, one value for all
-  dimensions or one per dimension, up to 1 for the `a` kernels, 3 for `:b5` and 5 for
-  `:b7`–`:b13`: on a uniform grid derivative `k` of a `b` kernel converges at order `7 - k`,
-  and orders above 5 are excluded as sub-second-order (see `convolution_interpolation` and
-  the README kernel tables). On a nonuniform axis a `b` kernel of degree `p` supports
+  dimensions or one per dimension, on a uniform grid up to 1 for the `a` kernels, 3 for
+  `:b5` and 5 for `:b7`–`:b13` (see `convolution_interpolation` for the reasons, and the
+  README kernel tables). On a nonuniform axis a `b` kernel of degree `p` supports
   derivatives up to `p - 2`. `derivative=-m` evaluates the m-fold antiderivative, anchored
   at zero at the leftmost interior knot, up to order 2 for `:a0`/`:a1`, 4 for the other
   `a`-series kernels, 6 for `:b5` and 8 for `:b7`–`:b13`. Orders may be mixed per dimension,
@@ -227,10 +226,9 @@ function ConvolutionInterpolation(knots::Union{AbstractVector,NTuple{N,AbstractV
         max_order = _max_derivative_order(kernels_tuple[d], false)
         derivatives_tuple[d] <= max_order ||
             throw(ArgumentError("Kernel :$(kernels_tuple[d]) supports derivatives up to " *
-                                "order $max_order on a uniform grid (derivative k " *
-                                "converges at order 7 - k for the b kernels, so higher " *
-                                "orders are not meaningful there). Got derivative = " *
-                                "$(derivatives_tuple[d])."))
+                                "order $max_order on a uniform grid. Higher ones are " *
+                                "not continuous or converge below second order. Got " *
+                                "derivative = $(derivatives_tuple[d])."))
     end
 
     return _build_uniform_convolution(knots_tuple, vs, bcs_tuple,

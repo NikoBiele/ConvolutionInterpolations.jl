@@ -48,10 +48,10 @@ itp(1.0), d_itp(1.0), i_itp(1.0)                          # evaluate between the
 
 | | f(1) | f′(1) | ∫₀¹ f |
 |:--|--:|--:|--:|
-| from fifty samples | 0.841470984879974 | 0.540302305515489 | 0.459697694147643 |
+| from fifty samples | 0.841470984879974 | 0.540302305515489 | 0.459697694104658 |
 | exact | 0.841470984807897 | 0.540302305868140 | 0.459697694131860 |
 
-Ten correct digits from fifty samples per period, and the error keeps falling as the 7th power of the spacing as samples are added.
+Nine to ten correct digits from fifty samples per period, and the error of the interpolant keeps falling as the 7th power of the spacing as samples are added.
 
 ## The interface at a glance
 
@@ -153,7 +153,7 @@ Uniform grids:
 | `:b11` | 11     | C⁹         | -8..5            | 7th order   | 16ᴺ     |
 | `:b13` | 13     | C¹¹        | -8..5            | 7th order   | 18ᴺ     |
 
-Derivative `k` converges at order `7 - k` on a uniform grid, so the range stops where the convergence would fall below second order.
+As a rule, derivative `k` converges at `k` orders below the convergence order in the table. The range stops where a derivative would no longer be continuous or would converge below second order.
 
 The cardinality and continuity of these kernels, as well as the degree of the polynomials they reproduce, which gives the convergence order, are proved in Lean for every kernel except `:a0`. The proofs and their scope are described in [formal/README.md](formal/README.md).
 
@@ -170,7 +170,7 @@ Nonuniform grids:
 | `:b11` | 11     | C⁹         | 0..9             | 12th order  | 16ᴺ     |
 | `:b13` | 13     | C¹¹        | 0..11            | 14th order  | 18ᴺ     |
 
-On a nonuniform grid the `b` kernels reproduce their full degree `p`, so derivative `k` converges at order `p + 1 - k`, and the range extends to the last continuous derivative, `p - 2`. Rounding in the data is amplified by `h^-k` for every kernel and grid, so high orders on fine grids need `BigFloat` data.
+On a nonuniform grid the `b` kernels reproduce their full degree `p`, and the range extends to the last continuous derivative, `p - 2`. The same rule gives order `p + 1 - k` for derivative `k`, but the highest derivatives need very fine grids to reach it, and can be closer to second order on coarser ones. Rounding in the data is amplified by `h^-k` for every kernel and grid, so high orders on fine grids need `BigFloat` data.
 
 `:b7`, the default in 1D and 2D, works on uniform and nonuniform grids and in any dimension, with derivatives on both; integrals and lazy mode need a uniform grid. The nonuniform `b` kernels converge at order degree + 1, since their per-interval weights enforce polynomial reproduction up to the kernel's full degree; `:n3` is the nonuniform form of `:a3`, and the two names are interchangeable.
 

@@ -56,8 +56,8 @@ How many data values the polynomial ghost rule of each kernel reads, on a unifor
   differences of this order.
 - `wide`: the rule of `bc = :detect` where the data pass the test and the axis has enough
   values. For a kernel of order `n`, more than `n` values make the error of the ghost points
-  vanish faster than the error of the kernel itself, so that on fine grids the boundary is
-  as accurate as the interior.
+  vanish faster than the error of the kernel itself, so that the error at the boundary
+  approaches that of the interior as the grid is refined.
 
 See also: `get_polynomial_ghost_coeffs`, `detect_ghost_matrix`.
 """
@@ -67,7 +67,7 @@ const GHOST_WIDTHS = Dict{Symbol,@NamedTuple{narrow::Int, wide::Int}}(
     :a5  => (narrow = 4, wide = 4),
     :a7  => (narrow = 4, wide = 4),
     :b5  => (narrow = 6, wide = 8),
-    :b7  => (narrow = 8, wide = 8),
+    :b7  => (narrow = 8, wide = 9),
     :b9  => (narrow = 8, wide = 9),
     :b11 => (narrow = 8, wide = 9),
     :b13 => (narrow = 8, wide = 9))

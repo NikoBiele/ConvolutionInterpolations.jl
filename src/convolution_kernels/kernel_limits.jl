@@ -14,12 +14,13 @@ const _max_integral_order = Dict(:a0 => 2, :a1 => 2,
 
 Highest derivative order a kernel supports on a uniform or a nonuniform grid: the smaller of
 the kernel's continuity order and `R - 1`, where `R` is the polynomial degree the kernel
-reproduces on that grid. Derivative `k` of the interpolant converges at order `R + 1 - k`,
-so `k <= R - 1` keeps at least second-order convergence, and `k` at most the continuity
-order keeps the derivative a continuous function. On uniform grids the `b` kernels reproduce
-degree 6 (`R - 1 = 5`); on nonuniform grids they reproduce their full degree `p`, so their
-continuity `p - 2` is the binding limit. Rounding in the data is amplified by `h^-k`, which
-no cap can express: high orders on fine grids need extended precision.
+reproduces on that grid. As a rule, derivative `k` of the interpolant converges at order
+`R + 1 - k`, so `k <= R - 1` keeps second-order convergence, and `k` at most the continuity
+order keeps the derivative a continuous function. On uniform grids `:b7` to `:b13` reproduce
+degree 6, so `R - 1 = 5` is their limit, while `:b5` reproduces degree 5 and is limited by
+its continuity, 3. On nonuniform grids the `b` kernels reproduce their full degree `p`, so
+their continuity `p - 2` is the binding limit. Rounding in the data is amplified by `h^-k`,
+which no cap can express: high orders on fine grids need extended precision.
 """
 function _max_derivative_order(kernel::Symbol, nonuniform::Bool)
     if nonuniform

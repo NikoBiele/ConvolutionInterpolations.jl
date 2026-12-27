@@ -507,8 +507,8 @@ Fill ghost points using polynomial boundary conditions (non-recursive, direct co
   interior values
 
 # Details
-Polynomial boundary conditions compute ghost points directly from interior values using
-optimal kernel-specific coefficient matrices:
+Polynomial boundary conditions compute ghost points directly from interior values, with the
+weights that extrapolate the polynomial through them (see `GHOST_MATRICES`):
 
     ghost[j] = sum(coef[j, d] * y[d] for d in 1:size(coef, 2))
 
@@ -517,13 +517,12 @@ where `y[1], y[2], …` are the interior values along the line, nearest to the b
 The sum is computed from the values themselves, not the mean-centered ones, by a compensated
 dot product (Dot2, Ogita, Rump & Oishi 2005): as accurate as if computed in twice the
 working precision and then rounded, and the same on every machine (no BLAS). Mean-centering
-would round every value before the sum, an error the matrix amplifies by its row sums (up to
-~1e6 for `:b13`); the rows sum to 1, so no offset is needed. The accuracy matters most on
-N-D edges and in corners, where ghost values are extrapolated again from ghost values.
+would round every value before the sum, an error the matrix amplifies by the sum of the
+absolute weights in a row (up to ~2e6 for `:b13`); the weights themselves sum to 1, so no
+offset is needed. The accuracy matters most on N-D edges and in corners, where ghost values
+are extrapolated again from ghost values.
 
-This is the recommended boundary condition method for most use cases.
-
-See also: `fill_ghost_points_recursive!`, `get_polynomial_ghost_coeffs`.
+See also: `get_polynomial_ghost_coeffs`, `detect_ghost_matrix`.
 """
 function fill_ghost_points_polynomial!(c::AbstractArray{T}, idx::CartesianIndex, 
                                       c_offset::AbstractVector{CartesianIndex{N}},

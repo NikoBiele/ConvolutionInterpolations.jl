@@ -10,13 +10,14 @@ For each of the kernels `:a1`, `:a3`, `:a4`, `:a5`, `:a7`, `:b5`, `:b7`, `:b9`, 
 - **Continuity:** the number of continuous derivatives, and that the next derivative is not continuous.
 - **Order:** the degree up to which polynomials are reproduced, and that the next degree is not.
 - **Moments:** the integral of the kernel is one, and which moment is the first that is not zero.
-- **Ghost points:** the polynomial boundary condition is exact for every polynomial the kernel reproduces.
+- **Ghost points of `bc = :poly`:** they are exact for every polynomial the kernel reproduces, which keeps the order of the kernel up to the boundary.
+- **Ghost points of `bc = :detect`:** where the data pass its test and the axis has enough points, they are exact for one degree more, which also keeps the leading error term up to the boundary.
 
-For the linear and quadratic boundary conditions, the highest degree for which they are exact is proved as well.
+For every ghost point matrix, the highest degree for which it is exact is proved as well. This includes the linear and quadratic boundary conditions.
 
 ## The error term
 
-Lean also computes the leading error term of each kernel from the same coefficients. Away from the boundary, the interpolant minus the function is
+Lean also computes the leading error term of each kernel from the same coefficients. The interpolant minus the function is
 
     E(t) * h^n * f^(n)(x) + terms of higher order in h
 
@@ -25,8 +26,11 @@ where `n` is the order of the kernel, `h` is the grid spacing, `f^(n)` is the de
 ## What is not proved
 
 - The step from these properties to the behaviour of the interpolant, including the Taylor expansion behind the error term. This is standard mathematics, but it is not yet formalized here.
+- The test that `bc = :detect` applies to the data.
 - Floating-point rounding, and the Julia code that evaluates the kernels.
 - Nonuniform grids, and the kernel `:a0`.
+
+The tests of the package compare the certificate with the coefficients in use, and check the error term numerically in the interior and at both ends.
 
 ## Files
 

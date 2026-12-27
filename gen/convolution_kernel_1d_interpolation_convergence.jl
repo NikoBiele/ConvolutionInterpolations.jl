@@ -4,54 +4,46 @@ using Interpolations
 using FastChebInterp
 using LaTeXStrings
 
+kernel = :b5
 G = Float64
-runge(x) = G(1)./G(G(1)+25*x^2)
+functions = [
+    "Sinusoid"                       => x -> sin(x),
+    "High-degree polynomial"         => x -> sum([(-1)^i*x^i for i in 1:15]),
+    "Runge, peak at left end"        => x -> 1 / (1 + 25 * (x + 1)^2),
+    "Runge, peak near left end"      => x -> 1 / (1 + 25 * (x + 0.8)^2),
+    "Boundary layer"                 => x -> exp(-20 * (x + 1)),
+    "Oscillation"                    => x -> cos(20 * x),
+    "Steep in the middle"            => x -> tanh(10 * x)]
 xf = [G(-1) + 2*G(i)/G(11_000) for i in 0:11_000]
-yf = runge.(xf)
 
 n = 100
 ns = unique(trunc.(Int, 10.0 .^([1 + 3.0 * i/(n-1) for i in 0:(n-1)])))
-bc = :detect # :poly
-cerrors = zeros(G, length(ns))
-cubic_spline_errors = zeros(G, length(ns))
-itpa4_fast_errors = zeros(G, length(ns))
-itpb5_fast_errors = zeros(G, length(ns))
-itpb7_fast_errors = zeros(G, length(ns))
-itpb9_fast_errors = zeros(G, length(ns))
-itpb11_fast_errors = zeros(G, length(ns))
-itpb13_fast_errors = zeros(G, length(ns))
 
-count = 0
-for n in ns
-    count += 1
-    println("n = $n")
-    xc = G.(chebpoints(n, -1,1))
-    c = chebinterp(runge.(xc), -1,1)
-    xr = [G(-1.0)+G(2*i)/G(n-1) for i in 0:(n-1)]
-    xr_spline = range(-1.0, 1.0, length=n)
-    cubic_spline = Interpolations.cubic_spline_interpolation(xr_spline, runge.(xr))
-    itpa4_fast = convolution_interpolation(xr, runge.(xr); kernel=:a4, bc=bc);
-    itpb5_fast = convolution_interpolation(xr, runge.(xr); kernel=:b5, bc=bc);
-    itpb7_fast = convolution_interpolation(xr, runge.(xr); kernel=:b7, bc=bc);
-    itpb9_fast = convolution_interpolation(xr, runge.(xr); kernel=:b9, bc=bc);
-    itpb11_fast = convolution_interpolation(xr, runge.(xr); kernel=:b11, bc=bc);
-    itpb13_fast = convolution_interpolation(xr, runge.(xr); kernel=:b13, bc=bc);
+itp_kernel_poly_errors = zeros(G, length(ns), length(keys(functions)))
+itp_kernel_detect_errors = zeros(G, length(ns), length(keys(functions)))
 
-    cerrors[count] = maximum(abs.(c.(xf) - yf))
-    cubic_spline_errors[count] = maximum(abs.(cubic_spline.(xf) - yf))
-    itpa4_fast_errors[count] = maximum(abs.(itpa4_fast.(xf) - yf))
-    itpb5_fast_errors[count] = maximum(abs.(itpb5_fast.(xf) - yf))
-    itpb7_fast_errors[count] = maximum(abs.(itpb7_fast.(xf) - yf))
-    itpb9_fast_errors[count] = maximum(abs.(itpb9_fast.(xf) - yf))
-    itpb11_fast_errors[count] = maximum(abs.(itpb11_fast.(xf) - yf))
-    itpb13_fast_errors[count] = maximum(abs.(itpb13_fast.(xf) - yf))
+for key in 1:length(functions)
+    yf = functions[key][2].(xf)
+    count = 0
+    for n in ns
+        count += 1
+        println("n = $n")
+
+        xr = [G(-1.0)+G(2*i)/G(n-1) for i in 0:(n-1)]
+
+        itp_kernel_poly = convolution_interpolation(xr, functions[key][2].(xr); kernel=kernel, bc=:poly);
+        itp_kernel_detect = convolution_interpolation(xr, functions[key][2].(xr); kernel=kernel, bc=:detect);
+
+        itp_kernel_poly_errors[count, key] = maximum(abs.(itp_kernel_poly.(xf) - yf))
+        itp_kernel_detect_errors[count, key] = maximum(abs.(itp_kernel_detect.(xf) - yf))
+    end
 end
 
 fig = Makie.Figure(; size=(1200, 800))
 ax = Makie.Axis(fig[1, 1],
     xlabel = L"\text{Total Number of Sample Points}",
     ylabel = L"\text{Maximum Absolute Error}",
-    title = L"Convergence of interpolation on $f(x) = 1/(1 + 25x²),\; x \in [-1;1]$",
+    title = L"Convergence of interpolation on $f(x),\; x \in [-1;1]$", # 1/(1 + 25x²)
     titlesize = 24,
     xlabelsize = 20,
     ylabelsize = 20,
@@ -62,14 +54,22 @@ ax = Makie.Axis(fig[1, 1],
 
 # Plot the lines
 # thicker lines with markers
-Makie.lines!(ax, ns, cubic_spline_errors, label="Cubic Spline", linewidth=3, color=:orange)
-Makie.lines!(ax, ns, itpa4_fast_errors, label="':a4' (fast)", linewidth=3, color=:green, linestyle=:solid)
-Makie.lines!(ax, ns, itpb5_fast_errors, label="':b5' (fast)", linewidth=3, color=:red, linestyle=:solid)
-Makie.lines!(ax, ns, itpb7_fast_errors, label="':b7' (fast)", linestyle=:solid)
-Makie.lines!(ax, ns, itpb9_fast_errors, label="':b9' (fast)", linestyle=:solid)
-Makie.lines!(ax, ns, itpb11_fast_errors, label="':b11' (fast)", linestyle=:solid)
-Makie.lines!(ax, ns, itpb13_fast_errors, label="':b13' (fast)", linestyle=:solid)
-Makie.lines!(ax, ns, cerrors, label="Chebyshev", linewidth=3, color=:blue)
+Makie.lines!(ax, ns, itp_kernel_poly_errors[:,1], label="'$kernel' (poly, $(functions[1][1]))", linewidth=3, color=:green, linestyle=:dash)
+Makie.lines!(ax, ns, itp_kernel_detect_errors[:,1], label="'$kernel' (detect, $(functions[1][1]))", linewidth=3, color=:green, linestyle=:solid)
+Makie.lines!(ax, ns, itp_kernel_poly_errors[:,2], label="'$kernel' (poly, $(functions[2][1]))", linewidth=3, color=:red, linestyle=:dash)
+Makie.lines!(ax, ns, itp_kernel_detect_errors[:,2], label="'$kernel' (detect, $(functions[2][1]))", linewidth=3, color=:red, linestyle=:solid)
+Makie.lines!(ax, ns, itp_kernel_poly_errors[:,3], label="'$kernel' (poly, $(functions[3][1]))", linewidth=3, color=:yellow, linestyle=:dash)
+Makie.lines!(ax, ns, itp_kernel_detect_errors[:,3], label="'$kernel' (detect, $(functions[3][1]))", linewidth=3, color=:yellow, linestyle=:solid)
+Makie.lines!(ax, ns, itp_kernel_poly_errors[:,4], label="'$kernel' (poly, $(functions[4][1]))", linewidth=3, color=:blue, linestyle=:dash)
+Makie.lines!(ax, ns, itp_kernel_detect_errors[:,4], label="'$kernel' (detect, $(functions[4][1]))", linewidth=3, color=:blue, linestyle=:solid)
+Makie.lines!(ax, ns, itp_kernel_poly_errors[:,5], label="'$kernel' (poly, $(functions[5][1]))", linewidth=3, color=:magenta, linestyle=:dash)
+Makie.lines!(ax, ns, itp_kernel_detect_errors[:,5], label="'$kernel' (detect, $(functions[5][1]))", linewidth=3, color=:magenta, linestyle=:solid)
+Makie.lines!(ax, ns, itp_kernel_poly_errors[:,6], label="'$kernel' (poly, $(functions[6][1]))", linewidth=3, color=:purple, linestyle=:dash)
+Makie.lines!(ax, ns, itp_kernel_detect_errors[:,6], label="'$kernel' (detect, $(functions[6][1]))", linewidth=3, color=:purple, linestyle=:solid)
+Makie.lines!(ax, ns, itp_kernel_poly_errors[:,7], label="'$kernel' (poly, $(functions[7][1]))", linewidth=3, color=:brown, linestyle=:dash)
+Makie.lines!(ax, ns, itp_kernel_detect_errors[:,7], label="'$kernel' (detect, $(functions[7][1]))", linewidth=3, color=:brown, linestyle=:solid)
+
+# Makie.lines!(ax, ns, cerrors[:,1], label="Chebyshev", linewidth=3, color=:blue)
 
 Makie.lines!(ax, [10, 10000], [1e-5*(1000/100)^7, 1e-5*(100/10000)^7],
        color=:black, linestyle=:dash, label=    L"\mathcal{O}(h^7)", linewidth=3)

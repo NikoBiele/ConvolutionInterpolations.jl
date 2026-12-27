@@ -35,13 +35,23 @@ handling.
   combine it with `bc=:periodic` for a result that is smooth where the periods meet.
   Antiderivatives can use `:throw`, `:flat` and `:line`, not `:natural` or `:periodic`.
 - `bc=nothing`: Boundary condition for the ghost values at the domain edges. `nothing` lets
-  the grid decide: `:detect` on a uniform grid (see below), and on a nonuniform grid
-  `:kernel`, the kernel's own extrapolation, which is the only rule there. On uniform grids
-  the options are `:detect`, `:poly`, `:linear`, `:quadratic` and `:periodic`; giving one on
-  a nonuniform grid is an error. With `:periodic` the ghost values are copies of the data
-  one period away (see `period`), so the kernel keeps its full accuracy up to the ends of
-  periodic data. It is given for both sides of a dimension, and can be combined with other
-  rules in other dimensions.
+  the grid decide: `:detect` on a uniform grid, and on a nonuniform grid `:kernel`, the
+  kernel's own extrapolation, which is the only rule there. The options on uniform grids
+  are below; giving one on a nonuniform grid is an error.
+  - `:detect` tests every line of data at each end. Where the data are smooth enough, the
+    ghost values extrapolate a polynomial of a higher degree than the kernel reproduces, so
+    on fine grids the interpolant is as accurate at the ends as in the interior. Elsewhere
+    it uses `:linear`.
+  - `:poly` always extrapolates a polynomial, for `:a4`, `:b5`, `:b9`, `:b11` and `:b13` of
+    a lower degree than `:detect` does. It keeps the order of the kernel up to the ends,
+    but for `:a4` and `:b5` with a larger error there.
+  - `:linear` and `:quadratic` extrapolate a polynomial of degree 1 or 2.
+  - `:periodic` copies the data one period away (see `period`), so the kernel keeps its
+    full accuracy up to the ends of periodic data. It is given for both sides of a
+    dimension, and can be combined with other rules in other dimensions.
+  A grid from `fit_scattered` belongs with the rule it was fitted with, by default `:poly`.
+  With another rule, the interpolant of an `:exact` fit no longer passes exactly through
+  the fitted points.
 - `period=nothing`: The period of periodic data, read by `bc=:periodic` and
   `extrap=:periodic`: a length in the units of the knots, one for every dimension or a tuple
   with a length or `nothing` per dimension. `nothing` means the width of the data: the data

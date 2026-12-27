@@ -1,6 +1,6 @@
 name = "ConvolutionInterpolations"
 uuid = "75b5ba44-29d7-490a-960d-52c835d47405"
-version = "2.6.0"
+version = "2.7.0"
 authors = ["Nikolaj Maack Bielefeld"]
 
 [deps]
@@ -23,13 +23,15 @@ LinearAlgebra = "1"
 SparseArrays = "1"
 StaticArrays = "1"
 StatsBase = "0.20 - 0.34"
+TOML = "1"
 julia = "1.10"
 
 [extras]
 ChainRulesCore = "d360d2e6-b24c-11e9-a2a3-2a2ae2dbcce4"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
+TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["ChainRulesCore", "ForwardDiff", "StatsBase", "Test"]
+test = ["ChainRulesCore", "ForwardDiff", "StatsBase", "TOML", "Test"]

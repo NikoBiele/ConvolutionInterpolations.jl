@@ -155,6 +155,8 @@ Uniform grids:
 
 Derivative `k` converges at order `7 - k` on a uniform grid, so the range stops where the convergence would fall below second order.
 
+The cardinality and continuity of these kernels, as well as the degree of the polynomials they reproduce, which gives the convergence order, are proved in Lean for every kernel except `:a0`. The proofs and their scope are described in [formal/README.md](formal/README.md).
+
 Nonuniform grids:
 
 | Kernel | Degree | Continuity | Derivative range | Convergence | Stencil |

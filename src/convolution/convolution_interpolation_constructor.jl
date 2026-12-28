@@ -468,14 +468,12 @@ function _build_nonuniform_convolution(knots::NTuple{N,AbstractVector},
                                        bc::BCT,
                                        uniform_dims::NTuple{N,Bool},
                                        ::Val{KS},
-                                       ::Val{DV};
-                                       weights::NTuple{N,Any} = ntuple(_ -> nothing, N)
-                                       ) where {E,N,BCT<:Tuple,KS,DV}
+                                       ::Val{DV}) where {E,N,BCT<:Tuple,KS,DV}
     _check_grid(knots, vs)
     # integer data are converted once, and the interpolant built from the result
     if _component_type(E) <: Integer
         return _build_nonuniform_convolution(knots, _float_data(vs), bc, uniform_dims,
-                                             Val(KS), Val(DV); weights)
+                                             Val(KS), Val(DV))
     end
 
     # the ghost values are extrapolated from a fixed number of knots at each end: the degree
@@ -507,13 +505,9 @@ function _build_nonuniform_convolution(knots::NTuple{N,AbstractVector},
     h = ntuple(_ -> one(T), N)                      # derivatives scale by the local spacing
 
     if all(k -> k in TABLE_KERNELS, kernel)
-        # per-interval weight tables and M_eqs ghost knots per side on every axis; an axis
-        # whose tables the caller already has (`weights[d]`, as `convolution_refine` does)
-        # keeps them
+        # per-interval weight tables and M_eqs ghost knots per side on every axis
         nb = ntuple(N) do d
-            if weights[d] !== nothing
-                weights[d]
-            elseif uniform_dims[d] && _has_uniform_tables(kernel[d])
+            if uniform_dims[d] && _has_uniform_tables(kernel[d])
                 precompute_uniform_b_all(knots_t[d], kernel[d], derivative[d])
             else
                 precompute_nonuniform_b_all(knots_t[d], kernel[d], derivative[d])

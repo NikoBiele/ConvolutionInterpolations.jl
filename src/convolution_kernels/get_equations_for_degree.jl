@@ -50,20 +50,41 @@ function get_equations_for_degree(degree::Symbol)
 end
 
 """
-    _default_kernel(N, nonuniform = false)
+    _default_kernel(N, nonuniform = false, derivative = 0)
 
-The kernel `kernel = :auto` selects in `N` dimensions: `:b7` in 1-2D and `:b5` in 3D on any
-grid; from 4D the cheap kernels, `:a4` in 4-5D and `:a3` above on a uniform grid, and `:n3`
-on a grid with a nonuniform axis, where `:a4` is not available.
+The kernel `kernel = :auto` selects in `N` dimensions. On a uniform grid it is `:b7` in
+1-2D, `:b5` in 3D, `:a4` in 4-5D and `:a3` above. On a grid with a nonuniform axis see
+`_default_nonuniform_kernel`, which also takes the highest derivative order of any axis into
+account.
 """
-function _default_kernel(N::Int, nonuniform::Bool = false)
-    if N <= 2
+function _default_kernel(N::Int, nonuniform::Bool = false, derivative::Int = 0)
+    if nonuniform
+        return _default_nonuniform_kernel(N, derivative)
+    elseif N <= 2
         return :b7
     elseif N == 3
         return :b5
-    elseif nonuniform
-        return :n3
     elseif N <= 5
+        return :a4
+    else
+        return :a3
+    end
+end
+
+"""
+    _default_nonuniform_kernel(N, derivative)
+
+The default kernel in `N` dimensions on a grid with a nonuniform axis: `:b5` in 1-3D, `:a4`
+in 4-5D and `:a3` above, the kernels with closed-form weights there, or the next wider
+kernel that supports the order `derivative`. Orders above 3 need `:b7`, whose weights are
+slower to construct; an order above its limit is refused by the constructor.
+"""
+function _default_nonuniform_kernel(N::Int, derivative::Int)
+    if derivative > 3
+        return :b7
+    elseif N <= 3 || derivative > 1
+        return :b5
+    elseif N <= 5 || derivative > 0
         return :a4
     else
         return :a3

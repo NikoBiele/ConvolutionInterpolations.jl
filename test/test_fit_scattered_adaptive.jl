@@ -121,9 +121,10 @@ end
             # cardinality: ghosts match the constructor
             @test maximum(abs.(sa.(ka[1]) .- va)) < 1e-10
         end
-        # the default kernel on an adaptive grid is :b5 for :smooth in 1D and 2D
+        # the default kernel on an adaptive grid is :b5 for :smooth in 1D and 2D, which
+        # evaluates as :n5 there
         itp = convolution_interpolation(pts, noisy; grid = :adaptive, gridsize = 40)
-        @test occursin("b5", sprint(show, itp))
+        @test occursin("n5", sprint(show, itp))
         # uniformly sampled points: the point density says nothing, the knots follow the
         # signal's curvature into the layer, with fewer knots than the uniform fit
         xu = collect(range(0.0, 1.0, length = 2000))
@@ -148,11 +149,14 @@ end
         pts = halton_points(2, 100)
         f = vec(sum(pts; dims = 1))
         @test_throws ArgumentError fit_scattered(pts, f; grid = :foo)
-        @test_throws ArgumentError fit_scattered(pts, f; grid = :adaptive, kernel = :a4)
-        # uniform-only name, even though it equals :n3 there
-        @test_throws ArgumentError fit_scattered(pts, f; grid = :adaptive, kernel = :a3)
-        # :n3 is accepted
-        @test fit_scattered(pts, f; grid = :adaptive, kernel = :n3) isa Tuple
+        # no nonuniform form
+        @test_throws ArgumentError fit_scattered(pts, f; grid = :adaptive, kernel = :a5)
+        # both names of a kernel give the same fit
+        for (name, form) in ((:a3, :n3), (:a4, :n4))
+            _, by_name, _ = fit_scattered(pts, f; grid = :adaptive, kernel = name)
+            _, by_form, _ = fit_scattered(pts, f; grid = :adaptive, kernel = form)
+            @test by_name == by_form
+        end
         ax = (collect(range(0.0, 1.0, length = 12)), collect(range(0.0, 1.0, length = 12)))
         @test_throws ArgumentError fit_scattered(pts, f; grid = ax, gridsize = 12)
         @test_throws ArgumentError fit_scattered(pts, f; grid = (ax[1],))

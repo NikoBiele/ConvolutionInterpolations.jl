@@ -107,8 +107,9 @@ function _nu_axis(kernel::Symbol, ax::AbstractVector, ::Type{F}) where {F}
         end
         return (M = 1, ns = 3, Gl = Gl, Gr = Gr, stencil = 4, eval = eval)
     else
-        # b-kernels: M ghosts per side from a degree-p Vandermonde extrapolation, 2M weight
-        # polynomials per interval from the exact per-interval projection
+        # :n4, :n5 and the b-kernels: M ghosts per side from a degree-p Vandermonde
+        # extrapolation, 2M weight polynomials per interval from the tables of the
+        # interpolant
         M, p = nonuniform_b_params(kernel)
         weights = precompute_nonuniform_b_all(ax, kernel, 0)[1]
         Gl = F.(nonuniform_b_ghost_coefficients(ax, M, p, :left))

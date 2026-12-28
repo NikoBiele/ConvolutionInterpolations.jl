@@ -4,7 +4,7 @@ High-order interpolation, differentiation, integration and smoothing on discrete
 
 [![Convolution kernels](fig/convolution_interpolation_kernels.png)](fig/convolution_interpolation_kernels.png)
 
-ConvolutionInterpolations.jl interpolates data by convolution with a piecewise-polynomial kernel, from nearest-neighbour to a C¹¹ smooth 13th-degree kernel, on uniform and nonuniform grids, in any number of dimensions. The interpolant is differentiated and integrated analytically, smoothed, or built from scattered points by fitting a grid to them, all through one interface.
+ConvolutionInterpolations.jl interpolates data by convolution with a piecewise-polynomial kernel, from nearest-neighbour to a 13th-degree kernel that is C¹¹ smooth on uniform grids. It works on uniform and nonuniform grids in any number of dimensions. The interpolant is differentiated and integrated analytically, smoothed, or built from scattered points by fitting a grid to them, all through one interface.
 
 - **High-order kernels**: 7th-order convergence on uniform grids, up to 14th on nonuniform ones
 - **Exact evaluation**: kernel weights computed exactly from the polynomial pieces, in any precision
@@ -73,7 +73,7 @@ itp_I = convolution_interpolation((xs, ys), z; derivative = (-1, -1))  # ∫∫ 
 itp_a4 = convolution_interpolation((xs, ys), z; kernel = :a4)          # a narrower kernel, cheaper in many dimensions
 
 xn = sort(rand(30))                                       # nonuniform knots are detected automatically
-itp_n = convolution_interpolation(xn, sin.(2π .* xn))     # the nonuniform :b7 kernel
+itp_n = convolution_interpolation(xn, sin.(2π .* xn))     # default kernel :b5
 x_add = convolution_suggest(itp_n)                        # where the interpolant would benefit most from refinement
 itp_r = convolution_refine(itp_n, x_add, sin.(2π .* x_add))   # add knots there: only the weights near them are recomputed
 itp_e = convolution_interpolation(xs, sin.(xs); extrap = :line)   # linear extrapolation outside the grid
@@ -164,19 +164,24 @@ Nonuniform grids:
 | `:a0`  | 0      | —          | —                | 1st order   | 2ᴺ      |
 | `:a1`  | 1      | C⁰         | 0..0             | 2nd order   | 2ᴺ      |
 | `:n3`  | 3      | C¹         | 0..0             | 3rd order   | 4ᴺ      |
-| `:b5`  | 5      | C³         | 0..3             | 6th order   | 10ᴺ     |
-| `:b7`  | 7      | C⁵         | 0..5             | 8th order   | 12ᴺ     |
-| `:b9`  | 9      | C⁷         | 0..7             | 10th order  | 14ᴺ     |
-| `:b11` | 11     | C⁹         | 0..9             | 12th order  | 16ᴺ     |
-| `:b13` | 13     | C¹¹        | 0..11            | 14th order  | 18ᴺ     |
+| `:n4`  | 3      | C¹         | 0..1             | 4th order   | 6ᴺ      |
+| `:n5`  | 5      | C²         | 0..3             | 6th order   | 10ᴺ     |
+| `:b7`  | 7      | C⁰         | 0..5             | 8th order   | 12ᴺ     |
+| `:b9`  | 9      | C⁰         | 0..7             | 10th order  | 14ᴺ     |
+| `:b11` | 11     | C⁰         | 0..9             | 12th order  | 16ᴺ     |
+| `:b13` | 13     | C⁰         | 0..11            | 14th order  | 18ᴺ     |
 
-On a nonuniform grid the `b` kernels reproduce their full degree `p`, and the range extends to the last continuous derivative, `p - 2`. The same rule gives order `p + 1 - k` for derivative `k`, but the highest derivatives need very fine grids to reach it, and can be closer to second order on coarser ones. Rounding in the data is amplified by `h^-k` for every kernel and grid, so high orders on fine grids need `BigFloat` data.
+`:n3`, `:n4` and `:n5` are the nonuniform forms of `:a3`, `:a4` and `:b5`. The two names are interchangeable, because the grid decides which form is used. Their weights are given in closed form by the knots around each point, which makes them fast to construct and keeps the continuity in the table on any grid.
 
-`:b7`, the default in 1D and 2D, works on uniform and nonuniform grids and in any dimension, with derivatives on both; integrals and lazy mode need a uniform grid. The nonuniform `b` kernels converge at order degree + 1, since their per-interval weights enforce polynomial reproduction up to the kernel's full degree; `:n3` is the nonuniform form of `:a3`, and the two names are interchangeable.
+The weights of `:b7` to `:b13` are instead computed for each interval on its own, so that they reproduce polynomials up to the kernel's full degree. The derivatives of the interpolant therefore jump slightly from one interval to the next. The jumps are part of the interpolation error and vanish at the same rate as the grid is refined. The third derivative of `:n5` behaves in the same way.
+
+Derivative `k` again converges at `k` orders below the convergence order in the table, but the highest derivatives need very fine grids to reach it, and can be closer to second order on coarser ones. Rounding in the data is amplified by `h^-k` for every kernel and grid, so high orders on fine grids need `BigFloat` data.
+
+The default kernel depends on the grid and the dimension. On uniform grids it is `:b7` in 1D and 2D, `:b5` in 3D, `:a4` in 4D and 5D, and `:a3` above. With a nonuniform axis it is `:b5` up to 3D, `:a4` in 4D and 5D, and `:a3` above, or a wider kernel if the requested derivative needs one. Derivatives work on both kinds of grid and in any dimension, while integrals and lazy mode need a uniform grid.
 
 ## Choosing a kernel
 
-- **`:b7` is the all-round choice**: the default in 1D and 2D, high order on uniform and nonuniform grids, high-order derivatives
+- **`:b7` on uniform grids, `:b5` on nonuniform ones**: the defaults in 1D and 2D, high order and high-order derivatives
 - **Lazy mode for large grids**: chosen automatically when eager expansion would be costly; saves memory and construction time
 - **Use `:a0`, `:a1` or `:a3` in high dimensions**: evaluation time of narrower kernels scales better with dimension
 - **Use a `b` kernel for Hessians and Laplacians**: second derivatives need `:b5` or wider, the `a` kernels stop at the first

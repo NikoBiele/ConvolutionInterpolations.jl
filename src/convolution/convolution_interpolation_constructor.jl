@@ -8,9 +8,10 @@ lower-level constructor — most users should prefer `convolution_interpolation`
 this with extrapolation handling and the default choices of kernel and mode.
 
 On a uniform grid every kernel, derivative and antiderivative order is available. On a grid
-with a nonuniform axis the kernels must be all `b` kernels (whose weights are projected onto
-the knots at construction), all `:n3` (or `:a3`, which evaluates as `:n3` there), all `:a0`
-or all `:a1`; antiderivatives and lazy ghosts are not available there.
+with a nonuniform axis `:a4` and the `b` kernels, whose weights are tabulated for the knots
+at construction, can be combined freely across the axes, while `:a0`, `:a1` and `:a3` must
+be used on every axis; `:a5`, `:a7`, antiderivatives and lazy ghosts are not available
+there.
 
 # Arguments
 - `knots`: Vector or range (1D) or tuple of vectors/ranges (N-D) of grid coordinates.
@@ -20,11 +21,14 @@ or all `:a1`; antiderivatives and lazy ghosts are not available there.
 # Keyword Arguments
 - `kernel::Symbol=:auto`: Convolution kernel to use. The default depends on the dimension,
   to reflect the tensor-product cost: `:b7` in 1-2D, `:b5` in 3D, `:a4` in 4-5D and `:a3`
-  above. On a grid with a nonuniform axis the default from 4D is `:n3`.
+  above. On a grid with a nonuniform axis it is `:b5` in 1-3D, `:a4` in 4-5D and `:a3`
+  above, or a wider kernel where the highest derivative order needs one: `:a4` for order
+  1, `:b5` for orders 2 and 3, and `:b7` for orders 4 and 5.
   - `a`-series: `:a0` (nearest), `:a1` (linear), `:a3` (cubic), `:a4` (cubic, 4th order),
     `:a5` (quintic), `:a7` (septic)
   - `b`-series: `:b5`, `:b7`, `:b9`, `:b11`, `:b13`
-  - `:n3`: the cubic kernel of nonuniform grids (`:a3` on a uniform grid)
+  - `:n3`, `:n4`, `:n5`: the forms of `:a3`, `:a4` and `:b5` on a nonuniform grid; the grid
+    picks the form, whichever name is given
 - `bc=nothing`: Boundary condition for the ghost values at the domain edges: `:detect`,
   `:poly`, `:linear`, `:quadratic` or `:periodic`, as a Symbol, a `(left, right)` pair or
   one pair per dimension. `nothing` means `:detect` on a uniform grid and `:kernel` on a
@@ -42,7 +46,8 @@ or all `:a1`; antiderivatives and lazy ghosts are not available there.
   dimensions or one per dimension, on a uniform grid up to 1 for the `a` kernels, 3 for
   `:b5` and 5 for `:b7`–`:b13` (see `convolution_interpolation` for the reasons, and the
   README kernel tables). On a nonuniform axis a `b` kernel of degree `p` supports
-  derivatives up to `p - 2`. `derivative=-m` evaluates the m-fold antiderivative, anchored
+  derivatives up to `p - 2`, `:a4` the first and `:a3` none; not all of them are continuous
+  at the knots there. `derivative=-m` evaluates the m-fold antiderivative, anchored
   at zero at the leftmost interior knot, up to order 2 for `:a0`/`:a1`, 4 for the other
   `a`-series kernels, 6 for `:b5` and 8 for `:b7`–`:b13`. Orders may be mixed per dimension,
   e.g. `(-2, 0)` or `(-1, 1)`.
@@ -87,11 +92,13 @@ function ConvolutionInterpolation(knots::Union{AbstractVector,NTuple{N,AbstractV
                     knots isa NTuple{N,AbstractVector} ?
                     ntuple(d -> eltype(knots[d]) === T ? knots[d] : T.(knots[d]), N) :
                     throw(ArgumentError("Invalid knots specification: $knots."))
-    # the default kernel depends on the dimension and, from 4D, on whether any axis is
-    # nonuniform
+    # the default kernel depends on the dimension, on whether any axis is nonuniform and,
+    # if so, on the highest derivative order
     uniform_dims = ntuple(d -> is_uniform_grid(knots_tuple[d]), N)
     is_nonuniform = !all(uniform_dims)
-    kernel = kernel === :auto ? _default_kernel(N, is_nonuniform) : kernel
+    if kernel === :auto
+        kernel = _default_kernel(N, is_nonuniform, maximum(derivative))
+    end
     kernels_tuple = kernel isa NTuple{N,Symbol} ? kernel :
                     kernel isa Symbol ? ntuple(_ -> kernel, N) :
                     kernel isa NTuple{1,Symbol} ? ntuple(_ -> kernel[1], N) :
@@ -101,13 +108,9 @@ function ConvolutionInterpolation(knots::Union{AbstractVector,NTuple{N,AbstractV
                     derivative isa NTuple{1,Int} ? ntuple(_ -> derivative[1], N) : 
                     throw(ArgumentError("Invalid derivative specification: $derivative."))
 
-    # the grid picks the cubic implementation: :n3 is :a3 on a uniform grid, :a3 is :n3 on a
-    # nonuniform one
-    if is_nonuniform
-        kernels_tuple = ntuple(d -> kernels_tuple[d] === :a3 ? :n3 : kernels_tuple[d], N)
-    else
-        kernels_tuple = n3_to_a3_on_uniform(kernels_tuple, knots_tuple)
-    end
+    # the grid picks the form of the kernel: :a3, :a4 and :b5 on a uniform grid are :n3, :n4
+    # and :n5 on a nonuniform one, whichever name is given
+    kernels_tuple = _kernels_for_grid(kernels_tuple, is_nonuniform)
 
     # the boundary condition: `nothing` lets the grid decide — `:detect` on a uniform grid,
     # and on a nonuniform grid `:kernel`, the kernel's own ghost extrapolation (the
@@ -142,14 +145,15 @@ function ConvolutionInterpolation(knots::Union{AbstractVector,NTuple{N,AbstractV
                                          ntuple(_ -> !is_nonuniform, N))
 
     if is_nonuniform
-        all_b_kernels = all(k -> k in (:b5, :b7, :b9, :b11, :b13), kernels_tuple)
-        all_closed_form = allequal(kernels_tuple) && kernels_tuple[1] in (:n3, :a0, :a1)
-        if !all_b_kernels && !all_closed_form
+        # kernels with weight tables can be mixed freely; the others need one on every axis
+        all_table_kernels = all(k -> k in TABLE_KERNELS, kernels_tuple)
+        all_the_same = allequal(kernels_tuple) && kernels_tuple[1] in (:n3, :a0, :a1)
+        if !all_table_kernels && !all_the_same
             throw(ArgumentError("Nonuniform interpolation requires all kernels in all " *
                                 "dimensions to be either:\n" *
-                                "          - all :b kernels (:b5, :b7, :b9, :b11, " *
-                                ":b13),\n" *
-                                "          - all :n3 kernels,\n" *
+                                "          - all from :a4 (:n4), :b5 (:n5), :b7, :b9, " *
+                                ":b11 and :b13,\n" *
+                                "          - all :a3 (:n3) kernels,\n" *
                                 "          - all :a0 kernels or\n" *
                                 "          - all :a1 kernels.\n" *
                                 "Got: $kernel."))
@@ -162,13 +166,18 @@ function ConvolutionInterpolation(knots::Union{AbstractVector,NTuple{N,AbstractV
             throw(ArgumentError("Lazy mode is not supported on nonuniform grids: their " *
                                 "ghost values are computed at construction."))
         end
-        # derivatives: up to each kernel's highest order on the grid of its own axis
+        # derivatives: up to each kernel's highest order on the grid of its own axis. The
+        # kernels with weight tables evaluate a uniform axis as their uniform kernel; the
+        # others have their nonuniform form, which has no derivatives, on every axis.
         for d in 1:N
             derivatives_tuple[d] > 0 || continue
             k = kernels_tuple[d]
-            table = uniform_dims[d] ? _max_derivative_uniform : _max_derivative_nonuniform
-            haskey(table, k) || continue
-            max_order = _max_derivative_order(k, !uniform_dims[d])
+            as_uniform = uniform_dims[d] && k in TABLE_KERNELS
+            if as_uniform
+                max_order = _max_derivative_order(_uniform_form(k), false)
+            else
+                max_order = _max_derivative_order(k, true)
+            end
             grid = uniform_dims[d] ? "uniform" : "nonuniform"
             derivatives_tuple[d] <= max_order ||
                 throw(ArgumentError("Kernel :$k supports derivatives up to order " *
@@ -448,8 +457,8 @@ function _build_uniform_convolution(knots::NTuple{N,AbstractVector},
 end
 
 # Interpolant on a grid with nonuniform axes (no antiderivatives, no lazy ghosts). The
-# kernels are all b kernels (uniform axes among them get the b tables of their own spacing,
-# so one ghost rule holds on every axis), all :n3, all :a0 or all :a1; the keyword
+# kernels are all from `TABLE_KERNELS` (uniform axes among them get the tables of their own
+# spacing, so one ghost rule holds on every axis), all :n3, all :a0 or all :a1; the keyword
 # constructor has checked this. Each axis stores what `_axis_stencil` needs in `nonuniform`.
 function _build_nonuniform_convolution(knots::NTuple{N,AbstractVector},
                                        vs::AbstractArray{E,N},
@@ -467,10 +476,10 @@ function _build_nonuniform_convolution(knots::NTuple{N,AbstractVector},
     end
 
     # the ghost values are extrapolated from a fixed number of knots at each end: the degree
-    # of a b kernel plus one, and three for :n3
+    # of a kernel with weight tables plus one, and three for :n3
     for d in 1:N
         k = KS[d]
-        if k in (:b5, :b7, :b9, :b11, :b13)
+        if k in TABLE_KERNELS
             needed = nonuniform_b_params(k)[2] + 1
         elseif k === :n3
             needed = 3
@@ -481,8 +490,8 @@ function _build_nonuniform_convolution(knots::NTuple{N,AbstractVector},
             throw(ArgumentError("Kernel :$k needs at least $needed knots along every " *
                                 "dimension of a grid with a nonuniform axis, got " *
                                 "$(size(vs, d)) along dimension $d. A kernel with a " *
-                                "smaller number needs fewer: :b5 needs 6, :n3 needs 3 " *
-                                "and :a1 needs 2."))
+                                "smaller number needs fewer: :b5 needs 6, :a4 needs 4, " *
+                                ":a3 needs 3 and :a1 needs 2."))
         end
     end
 
@@ -494,7 +503,7 @@ function _build_nonuniform_convolution(knots::NTuple{N,AbstractVector},
     knots_t = ntuple(d -> eltype(knots[d]) === T ? knots[d] : collect(T, knots[d]), N)
     h = ntuple(_ -> one(T), N)                      # derivatives scale by the local spacing
 
-    if all(k -> k in (:b5, :b7, :b9, :b11, :b13), kernel)
+    if all(k -> k in TABLE_KERNELS, kernel)
         # per-interval weight tables and M_eqs ghost knots per side on every axis; an axis
         # whose tables the caller already has (`weights[d]`, as `convolution_refine` does)
         # keeps them

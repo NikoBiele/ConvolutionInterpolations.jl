@@ -14,16 +14,19 @@ handling.
 # Keyword Arguments
 - `kernel::Symbol=:auto`: Convolution kernel to use. The default depends on the dimension,
   to reflect the tensor-product cost: `:b7` in 1-2D, `:b5` in 3D, `:a4` in 4-5D and `:a3`
-  above. On a grid with a nonuniform axis the default from 4D is `:n3`.
+  above. On a grid with a nonuniform axis it is `:b5` in 1-3D, `:a4` in 4-5D and `:a3`
+  above, or a wider kernel where the highest derivative order needs one: `:a4` for order
+  1, `:b5` for orders 2 and 3, and `:b7` for orders 4 and 5.
   - `a`-series: `:a0` (nearest), `:a1` (linear), `:a3` (cubic), `:a4` (cubic, 4th order),
     `:a5` (quintic), `:a7` (septic)
   - `b`-series: `:b5`, `:b7`, `:b9`, `:b11`, `:b13`
-  - `:n3` (cubic): the nonuniform implementation of `:a3`. `:a3` and `:n3` are
-    interchangeable — a uniform grid always evaluates with the fast `:a3` kernel, a
-    nonuniform grid with the `:n3` weights, whichever name is given.
-  `:a0`, `:a1`, and all `b`-series kernels work on both uniform and nonuniform grids.
-  `:a3` falls back to `:n3` on nonuniform grids (same order, nonuniform weights).
-  `:a4`, `:a5` and `:a7` are uniform-only and raise an error on nonuniform grids.
+  - `:n3`, `:n4`, `:n5`: the forms of `:a3`, `:a4` and `:b5` on a nonuniform grid, with
+    the same order and weights in closed form that follow the local spacing. The two names
+    of a kernel are interchangeable: the grid picks the form, whichever name is given.
+  Every kernel works on a nonuniform grid except `:a5` and `:a7`, which raise an error
+  there. The interpolant is then C¹ with `:a3` and `:a4` and C² with `:b5`. The weights of
+  `:b7` to `:b13` are projected onto each interval, which makes them slower to construct,
+  and their derivatives have small jumps at the knots that shrink as the grid is refined.
 - `fast::Bool=true`: Store the integral tails of antiderivatives at construction, so that
   every evaluation stays O(1). With `fast=false`, antiderivatives are summed over all
   coefficients at every evaluation (O(data) per evaluation, no stored tails), which avoids
@@ -61,12 +64,14 @@ handling.
 - `derivative::Union{Int,NTuple{N,Int}}=0`: Derivative order to evaluate, one value for all
   dimensions or one per dimension, up to each kernel's limit on the grid of that axis (the
   kernel tables in the README): on a uniform grid 1 for the `a` kernels, 3 for `:b5` and 5
-  for `:b7`-`:b13`; on a nonuniform grid 3, 5, 7, 9 and 11 for `:b5`-`:b13`. As a rule,
-  derivative `k` of a kernel of order `n` converges at order `n - k`. On a uniform grid `n`
-  is 6 for `:b5`, whose limit is its last continuous derivative, and 7 for `:b7`-`:b13`,
-  where orders above 5 are excluded as sub-second-order. On a nonuniform grid a `b` kernel
-  of degree `p` has order `p + 1`, and its limit is the last continuous derivative,
-  `p - 2`. The highest derivatives there need very fine grids to reach the rule, and can
+  for `:b7`-`:b13`; on a nonuniform grid none for `:a3`, 1 for `:a4`, and 3, 5, 7, 9 and 11
+  for `:b5`-`:b13`. As a rule, derivative `k` of a kernel of order `n` converges at order
+  `n - k`. On a uniform grid `n` is 6 for `:b5`, whose limit is its last continuous
+  derivative, and 7 for `:b7`-`:b13`, where orders above 5 are excluded as
+  sub-second-order. On a nonuniform grid a `b` kernel of degree `p` has order `p + 1` and
+  the limit `p - 2`. All these derivatives converge there, but only the first of `:a4` and
+  the first two of `:b5` are continuous at the knots; the others have jumps that shrink as
+  the grid is refined. The highest ones need very fine grids to reach the rule, and can
   be closer to second order on coarser ones. Rounding in the data is amplified by `h^-k`
   on every grid, so high orders on fine grids need `BigFloat` data. `derivative=-m`
   evaluates the m-fold antiderivative, anchored at zero (with its first `m - 1` derivatives)
@@ -141,22 +146,24 @@ function convolution_interpolation(knots::Union{AbstractVector,NTuple{N,Abstract
                     knots isa NTuple{N,AbstractVector} ?
                     ntuple(d -> eltype(knots[d]) === T ? knots[d] : T.(knots[d]), N) :
                     throw(ArgumentError("Invalid knots specification: $knots."))
-    # the default kernel depends on the dimension and, from 4D, on whether any axis is
-    # nonuniform
+    # the default kernel depends on the dimension, on whether any axis is nonuniform and,
+    # if so, on the highest derivative order
     uniform_dims = ntuple(d -> is_uniform_grid(knots_tuple[d]), N)
     is_nonuniform = !all(uniform_dims)
-    kernel = kernel === :auto ? _default_kernel(N, is_nonuniform) : kernel
+    if kernel === :auto
+        kernel = _default_kernel(N, is_nonuniform, maximum(derivative))
+    end
     kernels_tuple = kernel isa NTuple{N,Symbol} ? kernel :
                     kernel isa Symbol ? ntuple(_ -> kernel, N) :
                     kernel isa NTuple{1,Symbol} ? ntuple(_ -> kernel[1], N) :
                     throw(ArgumentError("Invalid kernel specification: $kernel."))
-    kernels_tuple = n3_to_a3_on_uniform(kernels_tuple, knots_tuple)
+    # the grid picks the form of the kernel (:a3 or :n3, :a4 or :n4, :b5 or :n5)
+    kernels_tuple = _kernels_for_grid(kernels_tuple, is_nonuniform)
     derivatives_tuple = derivative isa NTuple{N,Int} ? derivative :
                     derivative isa Int ? ntuple(_ -> derivative, N) :
                     derivative isa NTuple{1,Int} ? ntuple(_ -> derivative[1], N) :
                     throw(ArgumentError("Invalid derivative specification: $derivative."))
     is_integral = any(d -> derivatives_tuple[d] < 0, 1:N)
-    is_nonuniform = is_nonuniform || any(d -> kernels_tuple[d] == :n3, 1:N)
 
     # the boundary condition: `nothing` lets the grid decide — `:detect` on a uniform grid,
     # and on a nonuniform grid `:kernel`, the kernel's own ghost extrapolation (the
@@ -169,9 +176,9 @@ function convolution_interpolation(knots::Union{AbstractVector,NTuple{N,Abstract
                     bc isa Symbol ? ntuple(_ -> (bc, bc), N) :
                     throw(ArgumentError("Invalid bc specification: $bc."))
     if is_nonuniform && any(d -> bcs_tuple[d] != (:kernel, :kernel), 1:N)
-        throw(ArgumentError("bc = $bc is not supported on nonuniform grids or with the " *
-                            ":n3 kernel: the ghost values are the kernel's own " *
-                            "extrapolation there (bc = :kernel). Leave bc at its default."))
+        throw(ArgumentError("bc = $bc is not supported on nonuniform grids: the ghost " *
+                            "values are the kernel's own extrapolation there " *
+                            "(bc = :kernel). Leave bc at its default."))
     elseif !is_nonuniform && any(d -> :kernel in bcs_tuple[d], 1:N)
         throw(ArgumentError("bc = :kernel is the ghost rule of nonuniform grids; on a " *
                             "uniform grid use :detect, :poly, :quadratic, :linear or " *

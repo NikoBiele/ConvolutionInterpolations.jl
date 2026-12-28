@@ -22,11 +22,14 @@
 """
     nonuniform_b_params(degree::Symbol) -> (M_eqs, p_deg)
 
-Return kernel parameters for a b-series kernel:
+Return the parameters of a kernel that takes per-interval weight tables on a nonuniform
+grid, a b-series kernel or one of the closed-form kernels `:n4` and `:n5`:
 - `M_eqs`: number of piecewise pieces (= support radius)
 - `p_deg`: polynomial degree of the kernel
 """
 function nonuniform_b_params(degree::Symbol)
+    degree == :n4  && return (3,  3)
+    degree == :n5  && return (5,  5)
     degree == :b5  && return (5,  5)
     degree == :b7  && return (6,  7)
     degree == :b9  && return (7,  9)
@@ -285,15 +288,15 @@ end
 """
     precompute_nonuniform_b_all(knots, degree, derivative=0)
 
-Precompute weight coefficients for ALL intervals of a 1D nonuniform grid (see
+Precompute the weight tables of ALL intervals of a 1D nonuniform grid: in closed form for
+`:n4` and `:n5` (see `_knot_weight_tables!`), and by projection for the `b` kernels (see
 `_b_weight_tables!` for the arithmetic).
 
 # Arguments
 - `knots`: original (unexpanded) knot vector
-- `degree`: kernel symbol (`:b5`, `:b7`, etc.)
-- `derivative`: derivative order — selects the appropriate kernel coefficients
-  and reproduction target. The (1/h₀)^derivative post-multiply is applied
-  at evaluation time.
+- `degree`: kernel symbol (`:n4`, `:n5`, `:b7`, etc.)
+- `derivative`: derivative order of the tables. The (1/h₀)^derivative post-multiply is
+  applied at evaluation time.
 
 # Returns
 - `weight_coeffs`: one matrix per interval, with the element type of the knots
@@ -304,16 +307,17 @@ function precompute_nonuniform_b_all(knots::AbstractVector{T}, degree::Symbol,
     M_eqs, _ = nonuniform_b_params(degree)
     n_intervals = length(knots) - 1
     weight_coeffs = Vector{Matrix{T}}(undef, n_intervals)
-    _b_weight_tables!(weight_coeffs, knots, degree, derivative, 1:n_intervals)
+    _nonuniform_weight_tables!(weight_coeffs, knots, degree, derivative, 1:n_intervals)
     return weight_coeffs, _b_expanded_knots(knots, M_eqs)
 end
 
 """
     precompute_uniform_b_all(knots, degree, derivative=0)
 
-The weight tables of a `b` kernel on a uniform axis of a grid that has a nonuniform axis, in
-the layout of `precompute_nonuniform_b_all`: one row per stencil node, one column per power
-of the position s in [0, 1] within the interval.
+The weight tables of a `b` kernel, or of `:n4` or `:n5`, on a uniform axis of a grid with a
+nonuniform axis, in the layout of `precompute_nonuniform_b_all`: one row per stencil node,
+one column per power of the position s in [0, 1] within the interval. On such an axis `:n4`
+is `:a4` and `:n5` is `:b5`.
 
 On a uniform axis the stencil nodes of every interval lie at the integer distances
 1 - M_eqs, ..., M_eqs from its left knot, whatever the rounding of the knots. The weight of
@@ -330,7 +334,7 @@ function precompute_uniform_b_all(knots::AbstractVector{T}, degree::Symbol,
                                   derivative::Int=0) where {T}
     M_eqs, p_deg = nonuniform_b_params(degree)
     n_stencil = 2 * M_eqs
-    columns = _column_polynomials_exact(degree, derivative)
+    columns = _column_polynomials_exact(_uniform_form(degree), derivative)
 
     # a derivative lowers the degree, so the columns of the highest powers stay zero
     table = zeros(T, n_stencil, p_deg + 1)

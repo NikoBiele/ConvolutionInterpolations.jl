@@ -133,13 +133,29 @@ end
     @test isapprox(etp(0.3), sin(2π * 0.3), atol = 1e-6)
 end
 
-@testset "higher a-series kernels reject nonuniform grids" begin
+@testset "the kernel names on nonuniform grids" begin
+    println("    - :a5 and :a7 are refused, the other names follow the grid...")
     x = collect(range(0.0, 1.0, length = 41))
     x[21] += 1e-6
     f = sin.(2π .* x)
-    for k in (:a4, :a5, :a7)
+    # no nonuniform form
+    for k in (:a5, :a7)
         @test_throws ArgumentError convolution_interpolation(x, f, kernel = k)
     end
-    itp = convolution_interpolation(x, f, kernel = :a3)   # falls back to :n3
-    @test isapprox(itp(0.3), sin(2π * 0.3), atol = 5e-3)
+    # :a3, :a4 and :b5 evaluate as :n3, :n4 and :n5
+    for (name, form) in ((:a3, :n3), (:a4, :n4), (:b5, :n5))
+        itp = convolution_interpolation(x, f, kernel = name)
+        itp_form = convolution_interpolation(x, f, kernel = form)
+        @test occursin(string(form), sprint(show, itp))
+        @test all(itp(t) == itp_form(t) for t in range(0.0, 1.0, length = 57))
+        @test isapprox(itp(0.3), sin(2π * 0.3), atol = 1e-4)
+    end
+    # and :n4 and :n5 as :a4 and :b5 on a uniform grid
+    u = range(0.0, 1.0, length = 41)
+    fu = sin.(2π .* u)
+    for (name, form) in ((:a4, :n4), (:b5, :n5))
+        itp = convolution_interpolation(u, fu, kernel = name)
+        itp_form = convolution_interpolation(u, fu, kernel = form)
+        @test all(itp(t) == itp_form(t) for t in range(0.0, 1.0, length = 57))
+    end
 end

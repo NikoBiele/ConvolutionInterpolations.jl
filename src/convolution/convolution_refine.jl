@@ -2,10 +2,11 @@
 # refinement of a nonuniform interpolant: new knots, and where to put them
 # =============================================================================
 #
-# The weights of a nonuniform b kernel are built per interval from the 2M knots around it (M
-# ghosts per side: 5 for :b5 up to 9 for :b13), each by a projection in extended precision,
-# which is what makes these interpolants slow to construct. A new knot therefore changes the
-# weights of the intervals whose 2M knots include it and of no others. `convolution_refine`
+# The weights of :a4 and the b kernels on a nonuniform grid are built per interval from the
+# 2M knots around it (M ghosts per side: 3 for :a4, 5 for :b5, up to 9 for :b13), for :b7
+# and wider by a projection in extended precision, which makes these interpolants slow to
+# construct. A new knot therefore changes the weights of the intervals whose 2M knots
+# include it and of no others. `convolution_refine`
 # adds knots to an interpolant and recomputes only those intervals; `convolution_suggest`
 # estimates the error of an interpolant and returns where knots are needed.
 
@@ -67,7 +68,7 @@ function _refine_b_weights(knots::Vector{T}, kernel::Symbol, derivative::Int,
             push!(fresh, k)
         end
     end
-    _b_weight_tables!(weights, knots, kernel, derivative, fresh)
+    _nonuniform_weight_tables!(weights, knots, kernel, derivative, fresh)
     return weights, expanded, length(fresh)
 end
 
@@ -80,11 +81,11 @@ interpolant.
 `x_new` holds the positions of the new knots and `values_new` the data values there (two
 numbers for a single knot). The result is the interpolant that `convolution_interpolation`
 builds on the merged knots and values, with the same kernel, derivative order and
-extrapolation, but only the weights near the new knots are computed: with a `:b` kernel an
-interval keeps its weights unless one of the knots it is built from is new. Those are the M
-knots on either side of it, with M = 5 for `:b5` up to 9 for `:b13`, so one new knot costs
-2M intervals however many knots the grid has. The other kernels of nonuniform grids (`:n3`,
-`:a0`, `:a1`) have closed-form weights and are simply rebuilt.
+extrapolation, but only the weights near the new knots are computed: with `:a4` or a `:b`
+kernel an interval keeps its weights unless one of the knots it is built from is new. Those
+are the M knots on either side of it, with M = 3 for `:a4`, 5 for `:b5` and up to 9 for
+`:b13`, so one new knot costs 2M intervals however many knots the grid has. The other
+kernels of nonuniform grids (`:a0`, `:a1`, `:a3`) store no weights and are simply rebuilt.
 
 New knots may lie anywhere, also outside the old grid, but not on an existing knot. The
 interpolant passed in is left unchanged.
@@ -125,7 +126,7 @@ function convolution_refine(itp::ConvolutionInterpolation{T,1},
                                 "interpolant, or is given twice."))
     end
 
-    if kernel[1] in (:b5, :b7, :b9, :b11, :b13)
+    if kernel[1] in TABLE_KERNELS
         weights, expanded, _ = _refine_b_weights(knots, kernel[1], derivative[1],
                                                  itp.nonuniform[1], itp.knots[1])
         return _build_nonuniform_convolution((knots,), values, itp.bc, (false,),
@@ -166,18 +167,61 @@ function _suggest_divided_difference!(work::Vector{T}, knots::AbstractVector{T},
     return work[m]
 end
 
+"""Adds to `estimate`, one entry per interval, the part of the error of `itp` from the term
+of degree `power` in the data: the size of that term near the interval times the error the
+kernel makes on the monomial of that degree on these knots. `scaled` holds the knots mapped
+to [-1, 1]."""
+function _suggest_add_term!(estimate::Vector{T}, itp::ConvolutionInterpolation{T,1},
+                            knots::Vector{T}, values::Vector{T}, scaled::Vector{T},
+                            power::Int, samples::Int) where {T}
+    n = length(knots)
+    kernel = _refine_kernels(itp.kernel_sym)
+
+    # the divided difference of order `power` over the knots nearest each interval
+    width = power + 1
+    difference = zeros(T, n - 1)
+    work = Vector{T}(undef, width)
+    for k in 1:n-1
+        first_knot = clamp(k - div(width, 2) + 1, 1, n - width + 1)
+        stencil = first_knot:first_knot+width-1
+        difference[k] = abs(_suggest_divided_difference!(work, view(scaled, stencil),
+                                                         view(values, stencil)))
+    end
+
+    # the interpolant of the monomial takes the weights of `itp`, so no table is computed
+    # again
+    probe = _build_nonuniform_convolution((knots,), scaled .^ power, itp.bc, (false,),
+                                          Val(kernel), Val((0,));
+                                          weights = ((itp.nonuniform[1], itp.knots[1]),))
+    for k in 1:n-1
+        # the largest error of the kernel on the monomial at the points inside the interval
+        kernel_error = zero(T)
+        for s in 1:samples
+            fraction = T(s) / T(samples + 1)
+            x = knots[k] + (knots[k+1] - knots[k]) * fraction
+            x_scaled = scaled[k] + (scaled[k+1] - scaled[k]) * fraction
+            kernel_error = max(kernel_error, abs(probe(x) - x_scaled^power))
+        end
+        # the size of the term, the largest of the interval and its two neighbours
+        largest = maximum(view(difference, max(1, k - 1):min(n - 1, k + 1)))
+        estimate[k] += largest * kernel_error
+    end
+    return estimate
+end
+
 """
     convolution_suggest(itp; tol = 1e-6, samples = 8)
 
 Where a one-dimensional interpolant on a nonuniform grid needs knots to be accurate: the
 midpoints of the intervals in which its estimated error exceeds `tol`.
 
-A `b` kernel of degree `p` reproduces polynomials up to that degree on a nonuniform grid, so
-the leading part of its error comes from the term of degree `p + 1` in the data. The
-estimate is the product of two factors. The first is the size of that term: the divided
-difference of order `p + 1` of the data over the `p + 2` knots nearest the interval, taken
-as the largest of the interval and its two neighbours. The second is the error the kernel
-itself makes on the monomial of degree `p + 1` on these knots, measured by interpolating it.
+`:a4` and the `b` kernels reproduce polynomials up to their degree `p` on a nonuniform grid,
+so the error comes from the terms of higher degree in the data. The estimate is the sum over
+the degrees `p + 1`, `p + 2` and `p + 3`, since a kernel can be nearly exact for the first
+of them. Each part is the product of two factors. The first is the size of the term: the
+divided difference of that order of the data over the knots nearest the interval, taken as
+the largest of the interval and its two neighbours. The second is the error the kernel
+itself makes on the monomial of that degree on these knots, measured by interpolating it.
 This is the test that `bc = :detect` applies at the boundary of a uniform grid, carried to
 every interval and scaled to an error in the units of the data.
 
@@ -221,9 +265,9 @@ See also: [`convolution_refine`](@ref).
 function convolution_suggest(itp::ConvolutionInterpolation{T,1}; tol::Real = 1e-6,
                              samples::Int = 8) where {T}
     kernel = _refine_kernels(itp.kernel_sym)        # a nonuniform interpolant, or an error
-    kernel[1] in (:b5, :b7, :b9, :b11, :b13) ||
-        throw(ArgumentError("convolution_suggest estimates the error of the b kernels; " *
-                            "got :$(kernel[1])."))
+    kernel[1] in TABLE_KERNELS ||
+        throw(ArgumentError("convolution_suggest estimates the error of :a4 and the b " *
+                            "kernels; got :$(kernel[1])."))
     all(==(0), _refine_derivatives(itp.derivative_order)) ||
         throw(ArgumentError("convolution_suggest estimates the error of the interpolant " *
                             "itself; it needs derivative = 0."))
@@ -243,41 +287,21 @@ function convolution_suggest(itp::ConvolutionInterpolation{T,1}; tol::Real = 1e-
         scale = max(abs(highest), one(T))
     end
 
-    # the knots mapped to [-1, 1], which keeps the monomial and the differences well scaled
+    # the knots mapped to [-1, 1], which keeps the monomials and the differences well scaled
     center = (knots[1] + knots[n]) / 2
     half = (knots[n] - knots[1]) / 2
     scaled = (knots .- center) ./ half
 
-    # the kernel's own error on the first monomial it does not reproduce, on these knots;
-    # the interpolant of the monomial takes the weights of `itp`, so nothing is projected
-    # again
-    monomial = scaled .^ (degree + 1)
-    probe = _build_nonuniform_convolution((knots,), monomial, itp.bc, (false,),
-                                          Val(kernel), Val((0,));
-                                          weights = ((itp.nonuniform[1], itp.knots[1]),))
-    kernel_error = zeros(T, n - 1)
-    for k in 1:n-1
-        for s in 1:samples
-            x = knots[k] + (knots[k+1] - knots[k]) * T(s) / T(samples + 1)
-            exact = ((x - center) / half)^(degree + 1)
-            kernel_error[k] = max(kernel_error[k], abs(probe(x) - exact))
-        end
-    end
-
-    # the divided difference of order degree + 1 over the knots nearest each interval
-    difference = zeros(T, n - 1)
-    work = Vector{T}(undef, width)
-    for k in 1:n-1
-        first_knot = clamp(k - div(width, 2) + 1, 1, n - width + 1)
-        stencil = first_knot:first_knot+width-1
-        difference[k] = abs(_suggest_divided_difference!(work, view(scaled, stencil),
-                                                         view(values, stencil)))
+    # the terms of the three lowest degrees that the kernel does not reproduce, as far as
+    # there are knots for their differences
+    estimate = zeros(T, n - 1)
+    for power in degree+1:min(degree + 3, n - 1)
+        _suggest_add_term!(estimate, itp, knots, values, scaled, power, samples)
     end
 
     midpoints = T[]
     for k in 1:n-1
-        largest = maximum(view(difference, max(1, k - 1):min(n - 1, k + 1)))
-        if largest * kernel_error[k] > T(tol) * scale
+        if estimate[k] > T(tol) * scale
             push!(midpoints, (knots[k] + knots[k+1]) / 2)
         end
     end

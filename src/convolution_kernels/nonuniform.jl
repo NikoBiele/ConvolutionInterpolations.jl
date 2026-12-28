@@ -36,19 +36,43 @@ function is_uniform_grid(knots::AbstractVector)
 end
 
 """
-    n3_to_a3_on_uniform(kernels, knots)
+    _kernels_for_grid(kernels, is_nonuniform)
 
-On a fully uniform grid the nonuniform cubic `:n3` reduces exactly to the
-uniform cubic `:a3`, which has a faster evaluator. Remap `:n3` → `:a3` in
-every dimension when all grids are uniform; leave the kernels untouched
-otherwise (the nonuniform evaluator handles mixed uniform/nonuniform
-dimensions).
+The kernel that evaluates each axis, chosen by the grid. `:a3`, `:a4` and `:b5` have a form
+of their own for nonuniform grids, `:n3`, `:n4` and `:n5`, which equals them on a uniform
+grid. Either name may be given: a grid with a nonuniform axis takes the nonuniform form on
+every axis, and a grid without one takes the uniform kernel, which has the faster evaluator.
+Every other kernel is returned as it is.
 """
-function n3_to_a3_on_uniform(kernels::NTuple{N,Symbol},
-                             knots::NTuple{N,AbstractVector}) where N
-    any(==(:n3), kernels) || return kernels
-    all(d -> is_uniform_grid(knots[d]), 1:N) || return kernels
-    return ntuple(d -> kernels[d] == :n3 ? :a3 : kernels[d], N)
+function _kernels_for_grid(kernels::NTuple{N,Symbol}, is_nonuniform::Bool) where {N}
+    if is_nonuniform
+        return map(_nonuniform_form, kernels)
+    end
+    return map(_uniform_form, kernels)
+end
+
+# The form of a kernel on a nonuniform grid
+function _nonuniform_form(kernel::Symbol)
+    if kernel === :a3
+        return :n3
+    elseif kernel === :a4
+        return :n4
+    elseif kernel === :b5
+        return :n5
+    end
+    return kernel
+end
+
+# The kernel of uniform grids that a nonuniform form belongs to
+function _uniform_form(kernel::Symbol)
+    if kernel === :n3
+        return :a3
+    elseif kernel === :n4
+        return :a4
+    elseif kernel === :n5
+        return :b5
+    end
+    return kernel
 end
 
 # ============================================================

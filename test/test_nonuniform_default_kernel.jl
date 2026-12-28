@@ -22,16 +22,17 @@ println("-"^60)
             @test default_kernel(N, true, 0) === kernel
         end
         # and the next wider one where the derivative needs it
-        @test default_kernel(6, true, 1) === :a4
-        for N in 1:3, derivative in 1:3
-            @test default_kernel(N, true, derivative) === :b5
+        for N in 1:3
+            @test default_kernel(N, true, 1) === :b5
         end
-        @test default_kernel(4, true, 1) === :a4
-        for N in 4:6, derivative in 2:3
-            @test default_kernel(N, true, derivative) === :b5
+        for N in 4:6
+            @test default_kernel(N, true, 1) === :a4
         end
-        for N in 1:6, derivative in 4:5
-            @test default_kernel(N, true, derivative) === :b7
+        for N in 1:6
+            @test default_kernel(N, true, 2) === :b5
+            @test default_kernel(N, true, 3) === :b7
+            @test default_kernel(N, true, 4) === :b9
+            @test default_kernel(N, true, 5) === :b11
         end
         # every order up to 5 is supported by the kernel chosen for it
         limit = ConvolutionInterpolations._max_derivative_order
@@ -45,9 +46,10 @@ println("-"^60)
 
     @testset "1D, every derivative order, no kernel given" begin
         println("    - 1D, every derivative order, no kernel given...")
-        x = [0.0, 0.2, 0.5, 0.6, 0.9, 1.1, 1.4, 1.6, 1.7, 2.0]
+        x = [0.0, 0.2, 0.5, 0.6, 0.9, 1.1, 1.4, 1.6, 1.7, 2.0, 2.1, 2.4, 2.6]
         y = exp.(x)
-        for (derivative, kernel) in ((0, :b5), (1, :b5), (3, :b5), (4, :b7), (5, :b7))
+        for (derivative, kernel) in ((0, :b5), (1, :b5), (2, :b5), (3, :b7), (4, :b9),
+                                     (5, :b11))
             itp = convolution_interpolation(x, y; derivative = derivative)
             expected = convolution_interpolation(x, y; derivative = derivative,
                                                  kernel = kernel)

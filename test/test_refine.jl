@@ -55,7 +55,7 @@ refine_graded_knots(n::Int) = [sinh(3 * u) / sinh(3) for u in range(-1, 1, lengt
         x = refine_knots(100)
         x_all = sort(vcat(x, 0.0131))
         # 2M intervals, M ghosts per side
-        for (kernel, expected) in ((:b5, 10), (:b7, 12), (:b13, 18))
+        for (kernel, expected) in ((:n5, 10), (:n7, 10), (:n9, 12), (:b13, 18))
             itp = convolution_interpolation(x, refine_runge.(x); kernel = kernel)
             _, _, computed = CI._refine_b_weights(x_all, kernel, 0, itp.itp.nonuniform[1],
                                                   itp.itp.knots[1])

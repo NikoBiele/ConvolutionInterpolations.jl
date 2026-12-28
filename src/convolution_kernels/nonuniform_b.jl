@@ -23,13 +23,15 @@
     nonuniform_b_params(degree::Symbol) -> (M_eqs, p_deg)
 
 Return the parameters of a kernel that takes per-interval weight tables on a nonuniform
-grid, a b-series kernel or one of the closed-form kernels `:n4` and `:n5`:
+grid, a b-series kernel or one of the closed-form kernels `:n4`, `:n5`, `:n7` and `:n9`:
 - `M_eqs`: number of piecewise pieces (= support radius)
 - `p_deg`: polynomial degree of the kernel
 """
 function nonuniform_b_params(degree::Symbol)
     degree == :n4  && return (3,  3)
     degree == :n5  && return (5,  5)
+    degree == :n7  && return (5,  7)
+    degree == :n9  && return (6,  9)
     degree == :b5  && return (5,  5)
     degree == :b7  && return (6,  7)
     degree == :b9  && return (7,  9)
@@ -289,12 +291,12 @@ end
     precompute_nonuniform_b_all(knots, degree, derivative=0)
 
 Precompute the weight tables of ALL intervals of a 1D nonuniform grid: in closed form for
-`:n4` and `:n5` (see `_knot_weight_tables!`), and by projection for the `b` kernels (see
-`_b_weight_tables!` for the arithmetic).
+`:n4`, `:n5`, `:n7` and `:n9` (see `_knot_weight_tables!`), and by projection for the `b`
+kernels (see `_b_weight_tables!` for the arithmetic).
 
 # Arguments
 - `knots`: original (unexpanded) knot vector
-- `degree`: kernel symbol (`:n4`, `:n5`, `:b7`, etc.)
+- `degree`: kernel symbol (`:n4`, `:n7`, `:b13`, etc.)
 - `derivative`: derivative order of the tables. The (1/h₀)^derivative post-multiply is
   applied at evaluation time.
 
@@ -317,7 +319,8 @@ end
 The weight tables of a `b` kernel, or of `:n4` or `:n5`, on a uniform axis of a grid with a
 nonuniform axis, in the layout of `precompute_nonuniform_b_all`: one row per stencil node,
 one column per power of the position s in [0, 1] within the interval. On such an axis `:n4`
-is `:a4` and `:n5` is `:b5`.
+is `:a4` and `:n5` is `:b5`. `:n7` and `:n9` are not `:b7` and `:b9` there and take the
+tables of `precompute_nonuniform_b_all` instead (see `_has_uniform_tables`).
 
 On a uniform axis the stencil nodes of every interval lie at the integer distances
 1 - M_eqs, ..., M_eqs from its left knot, whatever the rounding of the knots. The weight of

@@ -75,16 +75,20 @@ end
     _default_nonuniform_kernel(N, derivative)
 
 The default kernel in `N` dimensions on a grid with a nonuniform axis: `:b5` in 1-3D, `:a4`
-in 4-5D and `:a3` above, the kernels with closed-form weights there, or the next wider
-kernel that supports the order `derivative`. Orders above 3 need `:b7`, whose weights are
-slower to construct; an order above its limit is refused by the constructor.
+in 4-5D and `:a3` above, or the next wider kernel that supports the order `derivative`. All
+of them have closed-form weights except `:b11`, which order 5 needs and which is slower to
+construct. An order above 5 is refused by the constructor.
 """
 function _default_nonuniform_kernel(N::Int, derivative::Int)
-    if derivative > 3
+    if derivative > 4
+        return :b11
+    elseif derivative == 4
+        return :b9
+    elseif derivative == 3
         return :b7
-    elseif N <= 3 || derivative > 1
+    elseif N <= 3 || derivative == 2
         return :b5
-    elseif N <= 5 || derivative > 0
+    elseif N <= 5 || derivative == 1
         return :a4
     else
         return :a3

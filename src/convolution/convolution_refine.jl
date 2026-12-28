@@ -3,8 +3,8 @@
 # =============================================================================
 #
 # The weights of :a4 and the b kernels on a nonuniform grid are built per interval from the
-# 2M knots around it (M ghosts per side: 3 for :a4, 5 for :b5, up to 9 for :b13), for :b7
-# and wider by a projection in extended precision, which makes these interpolants slow to
+# 2M knots around it (M ghosts per side: 3 for :a4, 5 for :b5, up to 9 for :b13), for :b11
+# and :b13 by a projection in extended precision, which makes these interpolants slow to
 # construct. A new knot therefore changes the weights of the intervals whose 2M knots
 # include it and of no others. `convolution_refine`
 # adds knots to an interpolant and recomputes only those intervals; `convolution_suggest`

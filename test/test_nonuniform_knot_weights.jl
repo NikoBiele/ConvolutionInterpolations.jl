@@ -1,5 +1,5 @@
 println("\n" * "-"^60)
-println("Testing the closed-form nonuniform kernels :n4 and :n5...")
+println("Testing the closed-form nonuniform kernels :n4, :n5, :n7 and :n9...")
 println("-"^60)
 
 # Knots on [-1, 1] with `n` intervals, every interior knot moved by up to 40 % of the
@@ -36,15 +36,18 @@ function knot_weight_monomial(t, degree::Int, q::Int)
     return prod(degree - r for r in 0:q-1; init = 1) * t^(degree - q)
 end
 
-@testset "nonuniform kernels :n4 and :n5" begin
+@testset "nonuniform kernels :n4, :n5, :n7 and :n9" begin
 
-    # kernel, degree it reproduces, highest derivative, highest continuous derivative
-    kernels = ((:n4, 3, 1, 1), (:n5, 5, 3, 2))
+    # kernel, degree it reproduces, highest derivative, which is also the number of
+    # continuous derivatives
+    kernels = ((:n4, 3, 1), (:n5, 5, 2), (:n7, 7, 3), (:n9, 9, 4))
+    # those that equal their uniform kernel on a uniform grid
+    kernels_equal_on_uniform = kernels[1:2]
 
     @testset "polynomial reproduction" begin
         println("    - polynomials up to the degree of the kernel, with derivatives...")
         points = range(big(-1), big(1), length = 101)
-        for (kernel, degree, max_order, _) in kernels, axis in knot_weight_axes(24)
+        for (kernel, degree, max_order) in kernels, axis in knot_weight_axes(24)
             x = big.(axis)
             for power in 0:degree, q in 0:max_order
                 itp = convolution_interpolation(x, x .^ power; kernel = kernel,
@@ -56,7 +59,7 @@ end
         end
         # the next degree is not reproduced
         x = big.(knot_weight_jittered_axis(24))
-        for (kernel, degree, _, _) in kernels
+        for (kernel, degree, _) in kernels
             itp = convolution_interpolation(x, x .^ (degree + 1); kernel = kernel)
             @test maximum(abs(itp(t) - t^(degree + 1)) for t in points) > 1e-12
         end
@@ -66,13 +69,13 @@ end
         println("    - the weights on uniform knots are those of :a4 and :b5...")
         CI = ConvolutionInterpolations
         x = collect(BigFloat, 0:12)
-        for (kernel, _, max_order, _) in kernels, q in 0:max_order
+        for (kernel, _, max_order) in kernels_equal_on_uniform, q in 0:max_order
             tables = CI.precompute_nonuniform_b_all(x, kernel, q)[1]
             uniform = CI.precompute_uniform_b_all(x, kernel, q)[1]
             @test all(maximum(abs, tables[k] - uniform[k]) < 1e-70 for k in 1:12)
         end
         println("    - and approach them as the knots become uniform...")
-        for (kernel, _, _, _) in kernels
+        for (kernel, _, _) in kernels_equal_on_uniform
             uniform = CI.precompute_uniform_b_all(collect(0.0:12.0), kernel, 0)[1][6]
             shift = stable_rand(72, 13) .- 0.5
             differences = map((1e-3, 1e-6)) do size
@@ -88,9 +91,9 @@ end
     @testset "continuity at the knots" begin
         println("    - the derivatives from both sides of every knot...")
         offset = big(1e-40)
-        for (kernel, _, _, continuity) in kernels, axis in knot_weight_axes(24)
+        for (kernel, _, max_order) in kernels, axis in knot_weight_axes(24)
             x = big.(axis)
-            for q in 0:continuity
+            for q in 0:max_order
                 itp = convolution_interpolation(x, knot_weight_runge.(x); kernel = kernel,
                                                 derivative = q)
                 jump = maximum(abs(itp(knot + offset) - itp(knot - offset))
@@ -103,7 +106,7 @@ end
     @testset "convergence" begin
         println("    - the order on the Runge function over two doublings...")
         points = range(-1, 1, length = 2001)
-        for (kernel, lowest_order) in ((:n4, 3.0), (:n5, 5.0))
+        for (kernel, lowest_order) in ((:n4, 3.0), (:n5, 5.0), (:n7, 7.0), (:n9, 9.0))
             for axis in (knot_weight_jittered_axis, knot_weight_cosine_axis,
                          knot_weight_alternating_axis)
                 errors = map((80, 320)) do n
@@ -133,11 +136,34 @@ end
         @test maximum(abs(slope(a, b) - 15 * a^2 * b^4)
                       for a in points, b in points) < 1e-10
 
+        # :b7 and :b9 have their nonuniform forms on the uniform axis too, and reproduce
+        # their full degree there
+        z = [a^7 * b^9 for a in x, b in y]
+        itp = convolution_interpolation((x, y), z; kernel = (:b7, :b9))
+        @test maximum(abs(itp(a, b) - a^7 * b^9) for a in points, b in points) < 1e-11
+
         x32 = Float32.(x)
-        for (kernel, _, _, _) in kernels
+        for (kernel, _, _) in kernels
             itp32 = convolution_interpolation(x32, x32 .^ 3; kernel = kernel)
             @test itp32(0.3f0) isa Float32
             @test isapprox(itp32(0.3f0), 0.3f0^3; atol = 1f-5)
+        end
+    end
+
+    @testset "scattered fit on a uniform and a nonuniform axis" begin
+        println("    - an exact fit passes through its data...")
+        # the fit and the interpolant have to take the same weights on both axes
+        points = [stable_rand(73, 60)'; stable_rand(74, 60)']
+        values = [sin(3 * a) * cos(2 * b) for (a, b) in eachcol(points)]
+        axes = (collect(range(0, 1, length = 14)), [(i / 13)^1.3 for i in 0:13])
+        for kernel in (:b5, :b7)
+            knots, grid_values, _ = fit_scattered(points, values; mode = :exact,
+                                                  grid = axes, kernel = kernel,
+                                                  solver = :qr)
+            itp = convolution_interpolation(knots, grid_values; kernel = kernel)
+            residual = maximum(abs(itp(points[1, i], points[2, i]) - values[i])
+                               for i in 1:60)
+            @test residual < 1e-9
         end
     end
 end

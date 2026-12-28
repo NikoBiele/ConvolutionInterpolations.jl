@@ -48,7 +48,8 @@ Two modes:
   interpolation between the fitted knots, and it needs at least `q + 1` knots
   per axis. On a nonuniform grid (`grid = :adaptive` or user axes) `:a3`,
   `:a4` or a `:b` kernel, the kernels that support nonuniform grids (`:a3`,
-  `:a4` and `:b5` are named `:n3`, `:n4` and `:n5` there). `:auto` depends
+  `:a4`, `:b5`, `:b7` and `:b9` are named `:n3`, `:n4`, `:n5`, `:n7` and
+  `:n9` there). `:auto` depends
   on the mode and the dimension. For `:smooth`, and for `:exact` in 1D, it is
   `:b5` in 1-3D: the accuracy of a `:b` kernel at a cost that is small once a
   `:smooth` fit has coarsened to the grid its smoothing needs, and in 1D the
@@ -83,9 +84,9 @@ Two modes:
   strictly increasing knot vectors, one per axis, is used as given; the vectors
   must cover the data. Nonuniform grids
   give a nonuniform interpolant: no antiderivatives (`derivative = -1`) and
-  no lazy construction. With `:b7` to `:b13` construction costs one
+  no lazy construction. With `:b11` and `:b13` construction costs one
   extended-precision projection per interval, so keep their knot counts modest;
-  `:a3`, `:a4` and `:b5` have closed-form weights and no such cost.
+  the other kernels have closed-form weights and no such cost.
 - `alpha::Real=1.0`, `ratio::Real=2.0` (`grid = :adaptive` only): the blend
   between uniform (`0`) and quantile (`1`) knots, and the largest allowed ratio
   of adjacent knot spacings. The cap keeps the nonuniform kernels and their ghost

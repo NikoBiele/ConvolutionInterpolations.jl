@@ -23,12 +23,12 @@ there.
   to reflect the tensor-product cost: `:b7` in 1-2D, `:b5` in 3D, `:a4` in 4-5D and `:a3`
   above. On a grid with a nonuniform axis it is `:b5` in 1-3D, `:a4` in 4-5D and `:a3`
   above, or a wider kernel where the highest derivative order needs one: `:a4` for order
-  1, `:b5` for orders 2 and 3, and `:b7` for orders 4 and 5.
+  1, `:b5` for order 2, `:b7` for order 3, `:b9` for order 4 and `:b11` for order 5.
   - `a`-series: `:a0` (nearest), `:a1` (linear), `:a3` (cubic), `:a4` (cubic, 4th order),
     `:a5` (quintic), `:a7` (septic)
   - `b`-series: `:b5`, `:b7`, `:b9`, `:b11`, `:b13`
-  - `:n3`, `:n4`, `:n5`: the forms of `:a3`, `:a4` and `:b5` on a nonuniform grid; the grid
-    picks the form, whichever name is given
+  - `:n3`, `:n4`, `:n5`, `:n7`, `:n9`: the forms of `:a3`, `:a4`, `:b5`, `:b7` and `:b9` on
+    a grid with a nonuniform axis; the grid picks the form, whichever name is given
 - `bc=nothing`: Boundary condition for the ghost values at the domain edges: `:detect`,
   `:poly`, `:linear`, `:quadratic` or `:periodic`, as a Symbol, a `(left, right)` pair or
   one pair per dimension. `nothing` means `:detect` on a uniform grid and `:kernel` on a
@@ -45,9 +45,9 @@ there.
 - `derivative::Union{Int,NTuple{N,Int}}=0`: Derivative order to evaluate, one value for all
   dimensions or one per dimension, on a uniform grid up to 1 for the `a` kernels, 3 for
   `:b5` and 5 for `:b7`–`:b13` (see `convolution_interpolation` for the reasons, and the
-  README kernel tables). On a nonuniform axis a `b` kernel of degree `p` supports
-  derivatives up to `p - 2`, `:a4` the first and `:a3` none; not all of them are continuous
-  at the knots there. `derivative=-m` evaluates the m-fold antiderivative, anchored
+  README kernel tables). On a nonuniform axis `:a3` supports none, `:a4` the first, and
+  `:b5`, `:b7`, `:b9`, `:b11` and `:b13` up to 2, 3, 4, 5 and 7; those of `:b11` and `:b13`
+  jump at the knots there. `derivative=-m` evaluates the m-fold antiderivative, anchored
   at zero at the leftmost interior knot, up to order 2 for `:a0`/`:a1`, 4 for the other
   `a`-series kernels, 6 for `:b5` and 8 for `:b7`–`:b13`. Orders may be mixed per dimension,
   e.g. `(-2, 0)` or `(-1, 1)`.
@@ -108,8 +108,8 @@ function ConvolutionInterpolation(knots::Union{AbstractVector,NTuple{N,AbstractV
                     derivative isa NTuple{1,Int} ? ntuple(_ -> derivative[1], N) : 
                     throw(ArgumentError("Invalid derivative specification: $derivative."))
 
-    # the grid picks the form of the kernel: :a3, :a4 and :b5 on a uniform grid are :n3, :n4
-    # and :n5 on a nonuniform one, whichever name is given
+    # the grid picks the form of the kernel: :a3, :a4, :b5, :b7 and :b9 on a uniform grid
+    # are :n3, :n4, :n5, :n7 and :n9 on a nonuniform one, whichever name is given
     kernels_tuple = _kernels_for_grid(kernels_tuple, is_nonuniform)
 
     # the boundary condition: `nothing` lets the grid decide — `:detect` on a uniform grid,
@@ -151,8 +151,8 @@ function ConvolutionInterpolation(knots::Union{AbstractVector,NTuple{N,AbstractV
         if !all_table_kernels && !all_the_same
             throw(ArgumentError("Nonuniform interpolation requires all kernels in all " *
                                 "dimensions to be either:\n" *
-                                "          - all from :a4 (:n4), :b5 (:n5), :b7, :b9, " *
-                                ":b11 and :b13,\n" *
+                                "          - all from :a4 (:n4), :b5 (:n5), " *
+                                ":b7 (:n7), :b9 (:n9), :b11 and :b13,\n" *
                                 "          - all :a3 (:n3) kernels,\n" *
                                 "          - all :a0 kernels or\n" *
                                 "          - all :a1 kernels.\n" *
@@ -166,23 +166,26 @@ function ConvolutionInterpolation(knots::Union{AbstractVector,NTuple{N,AbstractV
             throw(ArgumentError("Lazy mode is not supported on nonuniform grids: their " *
                                 "ghost values are computed at construction."))
         end
-        # derivatives: up to each kernel's highest order on the grid of its own axis. The
-        # kernels with weight tables evaluate a uniform axis as their uniform kernel; the
-        # others have their nonuniform form, which has no derivatives, on every axis.
+        # derivatives: up to each kernel's highest order on the grid of its own axis. Most
+        # kernels with weight tables evaluate a uniform axis as their uniform kernel. :n7
+        # and :n9 have their nonuniform form on every axis, and so do the kernels without
+        # tables, which have no derivatives there.
         for d in 1:N
             derivatives_tuple[d] > 0 || continue
             k = kernels_tuple[d]
-            as_uniform = uniform_dims[d] && k in TABLE_KERNELS
+            as_uniform = uniform_dims[d] && _has_uniform_tables(k)
             if as_uniform
                 max_order = _max_derivative_order(_uniform_form(k), false)
+                grid = "along a uniform axis"
             else
                 max_order = _max_derivative_order(k, true)
+                grid = "on a grid with a nonuniform axis"
             end
-            grid = uniform_dims[d] ? "uniform" : "nonuniform"
             derivatives_tuple[d] <= max_order ||
                 throw(ArgumentError("Kernel :$k supports derivatives up to order " *
-                                    "$max_order on a $grid grid (dimension $d). Got " *
-                                    "derivative = $(derivatives_tuple[d])."))
+                                    "$max_order $grid (dimension $d). Got derivative = " *
+                                    "$(derivatives_tuple[d]). A wider kernel supports " *
+                                    "higher orders, up to 5 with the default kernel."))
         end
         return _build_nonuniform_convolution(knots_tuple, vs, bcs_tuple, uniform_dims,
                                              Val(kernels_tuple), Val(derivatives_tuple))
@@ -510,7 +513,7 @@ function _build_nonuniform_convolution(knots::NTuple{N,AbstractVector},
         nb = ntuple(N) do d
             if weights[d] !== nothing
                 weights[d]
-            elseif uniform_dims[d]
+            elseif uniform_dims[d] && _has_uniform_tables(kernel[d])
                 precompute_uniform_b_all(knots_t[d], kernel[d], derivative[d])
             else
                 precompute_nonuniform_b_all(knots_t[d], kernel[d], derivative[d])

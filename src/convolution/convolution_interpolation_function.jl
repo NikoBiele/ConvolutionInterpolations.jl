@@ -16,17 +16,19 @@ handling.
   to reflect the tensor-product cost: `:b7` in 1-2D, `:b5` in 3D, `:a4` in 4-5D and `:a3`
   above. On a grid with a nonuniform axis it is `:b5` in 1-3D, `:a4` in 4-5D and `:a3`
   above, or a wider kernel where the highest derivative order needs one: `:a4` for order
-  1, `:b5` for orders 2 and 3, and `:b7` for orders 4 and 5.
+  1, `:b5` for order 2, `:b7` for order 3, `:b9` for order 4 and `:b11` for order 5.
   - `a`-series: `:a0` (nearest), `:a1` (linear), `:a3` (cubic), `:a4` (cubic, 4th order),
     `:a5` (quintic), `:a7` (septic)
   - `b`-series: `:b5`, `:b7`, `:b9`, `:b11`, `:b13`
-  - `:n3`, `:n4`, `:n5`: the forms of `:a3`, `:a4` and `:b5` on a nonuniform grid, with
-    the same order and weights in closed form that follow the local spacing. The two names
-    of a kernel are interchangeable: the grid picks the form, whichever name is given.
+  - `:n3`, `:n4`, `:n5`, `:n7`, `:n9`: the forms of `:a3`, `:a4`, `:b5`, `:b7` and `:b9` on
+    a nonuniform grid, with weights in closed form that follow the local spacing. The two
+    names of a kernel are interchangeable: the grid picks the form, whichever name is
+    given. A grid with a nonuniform axis takes these forms on every axis.
   Every kernel works on a nonuniform grid except `:a5` and `:a7`, which raise an error
-  there. The interpolant is then C¹ with `:a3` and `:a4` and C² with `:b5`. The weights of
-  `:b7` to `:b13` are projected onto each interval, which makes them slower to construct,
-  and their derivatives have small jumps at the knots that shrink as the grid is refined.
+  there. The interpolant is then C¹ with `:a3` and `:a4`, C² with `:b5`, C³ with `:b7` and
+  C⁴ with `:b9`. The weights of `:b11` and `:b13` are projected onto each interval, which
+  makes them slower to construct, and their derivatives jump at the knots, by about as much
+  as the error of the derivative itself.
 - `fast::Bool=true`: Store the integral tails of antiderivatives at construction, so that
   every evaluation stays O(1). With `fast=false`, antiderivatives are summed over all
   coefficients at every evaluation (O(data) per evaluation, no stored tails), which avoids
@@ -64,15 +66,15 @@ handling.
 - `derivative::Union{Int,NTuple{N,Int}}=0`: Derivative order to evaluate, one value for all
   dimensions or one per dimension, up to each kernel's limit on the grid of that axis (the
   kernel tables in the README): on a uniform grid 1 for the `a` kernels, 3 for `:b5` and 5
-  for `:b7`-`:b13`; on a nonuniform grid none for `:a3`, 1 for `:a4`, and 3, 5, 7, 9 and 11
+  for `:b7`-`:b13`; on a nonuniform grid none for `:a3`, 1 for `:a4`, and 2, 3, 4, 5 and 7
   for `:b5`-`:b13`. As a rule, derivative `k` of a kernel of order `n` converges at order
   `n - k`. On a uniform grid `n` is 6 for `:b5`, whose limit is its last continuous
   derivative, and 7 for `:b7`-`:b13`, where orders above 5 are excluded as
-  sub-second-order. On a nonuniform grid a `b` kernel of degree `p` has order `p + 1` and
-  the limit `p - 2`. All these derivatives converge there, but only the first of `:a4` and
-  the first two of `:b5` are continuous at the knots; the others have jumps that shrink as
-  the grid is refined. The highest ones need very fine grids to reach the rule, and can
-  be closer to second order on coarser ones. Rounding in the data is amplified by `h^-k`
+  sub-second-order. On a nonuniform grid a `b` kernel of degree `p` has order `p + 1`. The
+  limits of `:a4` to `:b9` are their last continuous derivatives there. The derivatives of
+  `:b11` and `:b13` jump at the knots, and their limits leave out the orders that first get
+  worse as a coarse grid is refined. The highest orders need fine grids to reach the rule,
+  and converge more slowly on coarser ones. Rounding in the data is amplified by `h^-k`
   on every grid, so high orders on fine grids need `BigFloat` data. `derivative=-m`
   evaluates the m-fold antiderivative, anchored at zero (with its first `m - 1` derivatives)
   at the leftmost interior knot of each integrated axis, on uniform grids only, up to order
@@ -157,7 +159,8 @@ function convolution_interpolation(knots::Union{AbstractVector,NTuple{N,Abstract
                     kernel isa Symbol ? ntuple(_ -> kernel, N) :
                     kernel isa NTuple{1,Symbol} ? ntuple(_ -> kernel[1], N) :
                     throw(ArgumentError("Invalid kernel specification: $kernel."))
-    # the grid picks the form of the kernel (:a3 or :n3, :a4 or :n4, :b5 or :n5)
+    # the grid picks the form of the kernel (:a3 or :n3, :a4 or :n4, :b5 or :n5, :b7 or
+    # :n7, :b9 or :n9)
     kernels_tuple = _kernels_for_grid(kernels_tuple, is_nonuniform)
     derivatives_tuple = derivative isa NTuple{N,Int} ? derivative :
                     derivative isa Int ? ntuple(_ -> derivative, N) :

@@ -3,7 +3,7 @@
 # that scales a derivative to the spacing. The axis' kind, the entry of the `nonuniform`
 # field of `ConvolutionInterpolation`, decides where the weights come from:
 #   nothing            uniform axis: the exact column polynomials (`_kernel_weights`)
-#   Vector{Matrix{T}}  :n4, :n5 or a nonuniform b kernel: per-interval polynomial weights
+#   Vector{Matrix{T}}  a kernel from `TABLE_KERNELS`: per-interval polynomial weights
 #                      (`_nb_dim`)
 #   Val(:nonuniform)   weights computed from the local spacing at evaluation: :n3
 #                      (`_nonuniform_dim_ghost`), :a0 or :a1
@@ -14,10 +14,12 @@
 # ------------------------------------------------------------------------------------------
 
 # Stencil half-width M_eqs of a nonuniform kernel with weight tables and the full stencil
-# length as a Val, as compile-time constants: n4 → 3, n5 and b5 → 5, b7 → 6, b9 → 7,
-# b11 → 8, b13 → 9
+# length as a Val, as compile-time constants: n4 → 3, n5, n7 and b5 → 5, n9 and b7 → 6,
+# b9 → 7, b11 → 8, b13 → 9
 @inline _nb_M_eqs(::Val{:n4})  = 3
 @inline _nb_M_eqs(::Val{:n5})  = 5
+@inline _nb_M_eqs(::Val{:n7})  = 5
+@inline _nb_M_eqs(::Val{:n9})  = 6
 @inline _nb_M_eqs(::Val{:b5})  = 5
 @inline _nb_M_eqs(::Val{:b7})  = 6
 @inline _nb_M_eqs(::Val{:b9})  = 7
@@ -26,6 +28,8 @@
 
 @inline _nb_n_stencil(::Val{:n4})  = Val(6)
 @inline _nb_n_stencil(::Val{:n5})  = Val(10)
+@inline _nb_n_stencil(::Val{:n7})  = Val(10)
+@inline _nb_n_stencil(::Val{:n9})  = Val(12)
 @inline _nb_n_stencil(::Val{:b5})  = Val(10)
 @inline _nb_n_stencil(::Val{:b7})  = Val(12)
 @inline _nb_n_stencil(::Val{:b9})  = Val(14)

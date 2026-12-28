@@ -69,7 +69,7 @@ xg4 = range(0, 1, 8);  z4 = [a+b+c+d for a in xg4, b in xg4, c in xg4, d in xg4]
     end
 
     @testset "1D nonuniform derivatives" begin  # antiderivative not supported on nonuniform
-        @testset "d$d b5" for d in (1, 2, 3)
+        @testset "d$d b5" for d in (1, 2)
             println("    - 1D nonuniform b5 kernel, derivative order: ", d)
             check_show(ci(x1n, y1n; kernel=:b5, derivative=d))
         end

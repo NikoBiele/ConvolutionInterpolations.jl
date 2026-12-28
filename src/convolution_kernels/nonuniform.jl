@@ -38,11 +38,14 @@ end
 """
     _kernels_for_grid(kernels, is_nonuniform)
 
-The kernel that evaluates each axis, chosen by the grid. `:a3`, `:a4` and `:b5` have a form
-of their own for nonuniform grids, `:n3`, `:n4` and `:n5`, which equals them on a uniform
-grid. Either name may be given: a grid with a nonuniform axis takes the nonuniform form on
-every axis, and a grid without one takes the uniform kernel, which has the faster evaluator.
-Every other kernel is returned as it is.
+The kernel that evaluates each axis, chosen by the grid. `:a3`, `:a4`, `:b5`, `:b7` and
+`:b9` have a form of their own for nonuniform grids, `:n3`, `:n4`, `:n5`, `:n7` and `:n9`.
+Either name may be given: a grid with a nonuniform axis takes the nonuniform form on every
+axis, and a grid without one takes the uniform kernel, which has the faster evaluator. Every
+other kernel is returned as it is.
+
+On a uniform axis `:n3`, `:n4` and `:n5` equal `:a3`, `:a4` and `:b5`. `:n7` and `:n9` do not
+equal `:b7` and `:b9`: they reproduce polynomials to a higher degree.
 """
 function _kernels_for_grid(kernels::NTuple{N,Symbol}, is_nonuniform::Bool) where {N}
     if is_nonuniform
@@ -59,6 +62,10 @@ function _nonuniform_form(kernel::Symbol)
         return :n4
     elseif kernel === :b5
         return :n5
+    elseif kernel === :b7
+        return :n7
+    elseif kernel === :b9
+        return :n9
     end
     return kernel
 end
@@ -71,8 +78,19 @@ function _uniform_form(kernel::Symbol)
         return :a4
     elseif kernel === :n5
         return :b5
+    elseif kernel === :n7
+        return :b7
+    elseif kernel === :n9
+        return :b9
     end
     return kernel
+end
+
+# Whether a kernel with weight tables takes the tables of its uniform kernel on a uniform
+# axis of a grid that also has nonuniform axes. :n7 and :n9 do not: they differ from :b7 and
+# :b9 on a uniform axis, so they keep their own tables on every axis.
+function _has_uniform_tables(kernel::Symbol)
+    return kernel in TABLE_KERNELS && kernel !== :n7 && kernel !== :n9
 end
 
 # ============================================================

@@ -22,12 +22,13 @@ which keeps the derivative a continuous function. `:b7` to `:b13` reproduce degr
 `R - 1 = 5` is their limit, while `:b5` reproduces degree 5 and is limited by its
 continuity, 3.
 
-On a nonuniform grid the `b` kernels reproduce their full degree `p`, and the limit is
-`p - 2`, their continuity order on a uniform grid. `:n4` and `:n5`, the forms of `:a4` and
-`:b5` there, keep the limits of these kernels. The derivatives up to a limit all converge on
-a nonuniform grid, but not all of them are continuous at the knots: the interpolant of `:n4`
-is C1 and that of `:n5` is C2, and those of `:b7` to `:b13` have jumps in every derivative
-that shrink as the grid is refined.
+On a nonuniform grid the kernels with closed-form tables, `:n4`, `:n5`, `:n7` and `:n9`,
+are limited by the number of continuous derivatives of their interpolant: 1, 2, 3 and 4.
+`:b5`, `:b7` and `:b9` have the limits of their forms there. The tables of `:b11` and `:b13`
+are computed for each interval on its own, so all their derivatives jump at the knots. The
+jumps shrink with the error as the grid is refined, but on coarse grids the highest
+derivatives first get worse under refinement. Their limit, `p - 6` for the degree `p`,
+leaves these out.
 
 Rounding in the data is amplified by `h^-k`, which no cap can express: high orders on fine
 grids need extended precision.
@@ -45,5 +46,5 @@ const _max_derivative_uniform = Dict(:a0 => 0, :a1 => 0,
                                      :b7 => 5, :b9 => 5, :b11 => 5, :b13 => 5)
 
 const _max_derivative_nonuniform = Dict(:a0 => 0, :a1 => 0,
-                                        :n3 => 0, :n4 => 1, :n5 => 3,
-                                        :b5 => 3, :b7 => 5, :b9 => 7, :b11 => 9, :b13 => 11)
+                                        :n3 => 0, :n4 => 1, :n5 => 2, :n7 => 3, :n9 => 4,
+                                        :b5 => 2, :b7 => 3, :b9 => 4, :b11 => 5, :b13 => 7)

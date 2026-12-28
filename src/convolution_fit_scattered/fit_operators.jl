@@ -107,11 +107,16 @@ function _nu_axis(kernel::Symbol, ax::AbstractVector, ::Type{F}) where {F}
         end
         return (M = 1, ns = 3, Gl = Gl, Gr = Gr, stencil = 4, eval = eval)
     else
-        # :n4, :n5 and the b-kernels: M ghosts per side from a degree-p Vandermonde
-        # extrapolation, 2M weight polynomials per interval from the tables of the
-        # interpolant
+        # the kernels from `TABLE_KERNELS`: M ghosts per side from a degree-p Vandermonde
+        # extrapolation, 2M weight polynomials per interval
         M, p = nonuniform_b_params(kernel)
-        weights = precompute_nonuniform_b_all(ax, kernel, 0)[1]
+        # the tables that the interpolant takes on this axis, or an exact fit would miss
+        # its data
+        if _has_uniform_tables(kernel) && is_uniform_grid(ax)
+            weights = precompute_uniform_b_all(ax, kernel, 0)[1]
+        else
+            weights = precompute_nonuniform_b_all(ax, kernel, 0)[1]
+        end
         Gl = F.(nonuniform_b_ghost_coefficients(ax, M, p, :left))
         Gr = F.(nonuniform_b_ghost_coefficients(ax, M, p, :right))
         eval = function (x)

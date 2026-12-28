@@ -52,16 +52,24 @@ end
 end
 
 @testset "mixed grid: the limit is per axis" begin
-    println("    - mixed grid, :b13: uniform axis up to 5, nonuniform axis up to 11")
+    println("    - mixed grid, :b13: uniform axis up to 5, nonuniform axis up to 7")
     xu = range(0.0, 1.0, length = 31)
     yn = jittered_knots(31)
     z = [exp(xi + yj) for xi in xu, yj in yn]
-    itp = convolution_interpolation((xu, yn), z; kernel = :b13, derivative = (5, 11))
+    itp = convolution_interpolation((xu, yn), z; kernel = :b13, derivative = (5, 7))
     @test isfinite(itp(0.5, 0.5))
     @test_throws ArgumentError convolution_interpolation((xu, yn), z; kernel = :b13,
-                                                         derivative = (6, 11))
+                                                         derivative = (6, 7))
     @test_throws ArgumentError convolution_interpolation((xu, yn), z; kernel = :b13,
-                                                         derivative = (5, 12))
+                                                         derivative = (5, 8))
+
+    println("    - mixed grid, :b7: both axes up to 3, the limit of :n7")
+    itp = convolution_interpolation((xu, yn), z; kernel = :b7, derivative = (3, 3))
+    @test isfinite(itp(0.5, 0.5))
+    @test_throws ArgumentError convolution_interpolation((xu, yn), z; kernel = :b7,
+                                                         derivative = (4, 3))
+    @test_throws ArgumentError convolution_interpolation((xu, yn), z; kernel = :b7,
+                                                         derivative = (3, 4))
 end
 
 @testset "high nonuniform derivatives converge (:b13, 7th derivative, BigFloat)" begin

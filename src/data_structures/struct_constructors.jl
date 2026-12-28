@@ -111,12 +111,12 @@ generated from the base coefficients at precompile time.
 | `:b11` | 11     | C⁹         | 8      | 7                  | reproduces degree 6                      |
 | `:b13` | 13     | C¹¹        | 9      | 7                  | reproduces degree 6                      |
 
-On nonuniform grids `:a3`, `:a4` and `:b5` take the forms `:n3`, `:n4` and `:n5`, with
-closed-form weights and the same order, and an interpolant that is C¹, C¹ and C². `:b7` to
-`:b13` are projected per interval and reproduce their full degree `p`, converging at order
-`p + 1` (14 for `:b13`), with small jumps in their derivatives at the knots. `:a5` and `:a7`
-have no nonuniform form. The supported derivative and antiderivative orders of each kernel
-on each grid type
+On nonuniform grids `:a3`, `:a4`, `:b5`, `:b7` and `:b9` take the forms `:n3`, `:n4`, `:n5`,
+`:n7` and `:n9`, with closed-form weights and an interpolant that is C¹, C¹, C², C³ and C⁴.
+`:b11` and `:b13` are projected per interval, so their derivatives jump at the knots. The
+`b` kernels all reproduce their full degree `p` there and converge at order `p + 1` (14 for
+`:b13`). `:a5` and `:a7` have no nonuniform form. The supported derivative and
+antiderivative orders of each kernel on each grid type
 are listed in the kernel tables of the README and enforced by the constructors; the
 construction of the kernels, their reproduction conditions and the convergence results
 are worked through on the documentation site, https://convinterp.org.

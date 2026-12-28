@@ -37,7 +37,7 @@ end
 @testset "mixed uniform and nonuniform axes" begin
 
     @testset "every derivative order along the uniform axis, kernel $kernel" for
-                                                kernel in (:b5, :b7, :b9, :b11, :b13)
+                                                kernel in (:b5, :b11, :b13)
         println("    - every derivative order along the uniform axis, ", kernel, "...")
         x = mixed_grid_axis(21)
         y = range(-1.0, 1.0, length = 41)
@@ -46,6 +46,30 @@ end
         max_order = ConvolutionInterpolations._max_derivative_order(kernel, false)
         for order in 0:max_order, uniform_axis in (1, 2)
             @test mixed_grid_difference(x, y, points, kernel, order, uniform_axis) < 1e-9
+        end
+    end
+
+    # :b7 and :b9 have their nonuniform forms on both axes, so they are compared with a
+    # polynomial of the degree they reproduce there
+    @testset "every derivative order along the uniform axis, kernel $kernel" for
+                                        (kernel, form, degree) in ((:b7, :n7, 7),
+                                                                   (:b9, :n9, 9))
+        println("    - every derivative order along the uniform axis, ", kernel, "...")
+        x = mixed_grid_axis(21)
+        y = range(-1.0, 1.0, length = 41)
+        points = range(-0.97, 0.96, length = 29)
+        max_order = ConvolutionInterpolations._max_derivative_order(form, true)
+        for order in 0:max_order
+            factor = prod(degree-order+1:degree; init = 1)
+            exact = [factor * p^(degree - order) for p in points]
+            first_axis = convolution_interpolation((y, x), [v^degree for v in y, _ in x];
+                                                   kernel = kernel, derivative = (order, 0))
+            second_axis = convolution_interpolation((x, y), [v^degree for _ in x, v in y];
+                                                    kernel = kernel,
+                                                    derivative = (0, order))
+            tolerance = 1e-8 * maximum(abs, exact)
+            @test maximum(abs, [first_axis(p, 0.3) for p in points] .- exact) < tolerance
+            @test maximum(abs, [second_axis(0.3, p) for p in points] .- exact) < tolerance
         end
     end
 

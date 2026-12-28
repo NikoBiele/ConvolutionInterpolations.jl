@@ -65,19 +65,31 @@ function _fit_axis_adaptive(coords::AbstractVector{T}, g::Int, lo::T, hi::T;
     return knots
 end
 
+"""Whether the fit on `grid` is a nonuniform one, for knots returned in the type `F`. A
+tuple of axes that are all uniform (`is_uniform_grid`) is a uniform grid, as it is for the
+interpolant built from the fitted values: the two must use the same kernel and ghosts."""
+function _is_nonuniform_fit(grid, ::Type{F}) where {F}
+    if grid isa Tuple
+        # an entry that is no vector of knots is refused by `_fit_axes`
+        return !all(ax -> ax isa AbstractVector{<:Real} && is_uniform_grid(F.(ax)), grid)
+    end
+    return grid === :adaptive
+end
+
 """
-    _fit_axes(pts, n_int, lo, hi, grid; alpha = 1.0, ratio = 2.0)
+    _fit_axes(pts, n_int, lo, hi, grid; alpha = 1.0, ratio = 2.0, nonuniform = true)
 
 The knot axes of the fit as an `NTuple{D}`: ranges for `grid = :uniform`, adaptive knot
 vectors for `grid = :adaptive` (from the marginal distribution of each coordinate of `pts`,
 `D x Np`), or the user's own knot vectors for `grid = (xs, ys, …)`. `n_int` is the number of
 knots per axis for the two symbolic choices and is ignored for user axes. User axes must be
 strictly increasing and cover the bounding box `[lo, hi]`, since the interpolant is only
-defined on its grid.
+defined on its grid. With `nonuniform = false` (`_is_nonuniform_fit`) they are returned as
+ranges, which select the uniform fit.
 """
 function _fit_axes(pts::AbstractMatrix{T}, n_int::NTuple{D,Int}, lo::NTuple{D,T},
-                   hi::NTuple{D,T}, grid; alpha::Real = 1.0,
-                   ratio::Real = 2.0) where {T<:Real,D}
+                   hi::NTuple{D,T}, grid; alpha::Real = 1.0, ratio::Real = 2.0,
+                   nonuniform::Bool = true) where {T<:Real,D}
     if grid === :uniform
         return ntuple(d -> range(lo[d], hi[d], length = n_int[d]), D)
     elseif grid === :adaptive
@@ -97,7 +109,10 @@ function _fit_axes(pts::AbstractMatrix{T}, n_int::NTuple{D,Int}, lo::NTuple{D,T}
                 throw(ArgumentError("grid[$d] spans [$(first(ax)), $(last(ax))] but the " *
                                     "data span [$(lo[d]), $(hi[d])]; the knots must " *
                                     "cover the data."))
-            T.(ax)
+            if nonuniform
+                return T.(ax)
+            end
+            return range(T(first(ax)), T(last(ax)), length = length(ax))
         end
     else
         throw(ArgumentError("grid must be :uniform, :adaptive or a tuple of knot " *

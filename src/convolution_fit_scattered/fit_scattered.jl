@@ -82,7 +82,9 @@ Two modes:
   or more dimensions points can still share a cell of an `:exact` grid where the
   clusters of several axes overlap, and `oversample` is the remedy. A tuple of
   strictly increasing knot vectors, one per axis, is used as given; the vectors
-  must cover the data. Nonuniform grids
+  must cover the data. If the knots are evenly spaced on every axis, the fit is that
+  of a uniform grid: the knots are returned as ranges, and the interpolant of the
+  fitted grid needs the same `bc` as the fit, `:poly` by default. Nonuniform grids
   give a nonuniform interpolant: no antiderivatives (`derivative = -1`) and
   no lazy construction. With `:b11` and `:b13` construction costs one
   extended-precision projection per interval, so keep their knot counts modest;
@@ -333,14 +335,18 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
         for pass in 1:_SIGNAL_PASSES
             axes = _signal_axes(s, g, lo, hi; alpha, ratio)
             knots, vals, info = fit_scattered(points, values; kernel, mode = :smooth,
-                                              grid = axes,
-                                              q, lambda, verbose)
-            kern = kernel === :auto ? _default_scattered_kernel(D, :smooth, true) : kernel
-            s = convolution_interpolation(knots, vals; kernel = kern)
+                                              grid = axes, q, lambda, bc, verbose)
+            # the interpolant of the fit, with its kernel and its ghost rule
+            uniform = _all_uniform(knots)
+            kern = kernel
+            if kernel === :auto
+                kern = _default_scattered_kernel(D, :smooth, !uniform)
+            end
+            s = convolution_interpolation(knots, vals; kernel = kern,
+                                          bc = uniform ? bc : nothing)
         end
         return knots, vals, info
     end
-    nonuniform = grid !== :uniform
 
     # the scalar type of the values: their own for numbers, that of the components for
     # static arrays; every other element type is refused here
@@ -360,15 +366,18 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
     # via the dense generic path (:exact; :smooth always solves in Float64).
     Fs = F <: Union{Float16,Float32} ? Float64 : F
     pts = Fs.(points)
+    # decided as the interpolant of the fitted grid decides it: user axes that are all
+    # uniform are a uniform grid. The knots are returned in F, so F sets the tolerance
+    nonuniform = _is_nonuniform_fit(grid, F)
     # one data vector per component of the values (fit_components.jl); the smoothing fit
     # has a single one
     fs = _scattered_data_vectors(Fs, values)
     f  = fs[1]
 
     # ---- kernels, ghost stencils, roughness orders ----------------------------
-    kernel = kernel === :auto ? _default_scattered_kernel(D, mode, nonuniform) : kernel
-    kernels = kernel isa Symbol ? ntuple(_ -> kernel, D) :
-              length(kernel) == D ? NTuple{D,Symbol}(kernel) :
+    kern = kernel === :auto ? _default_scattered_kernel(D, mode, nonuniform) : kernel
+    kernels = kern isa Symbol ? ntuple(_ -> kern, D) :
+              length(kern) == D ? NTuple{D,Symbol}(kern) :
               throw(ArgumentError("kernel must be a Symbol or an NTuple{$D,Symbol}."))
     # the grid picks the form of the kernel, as it does for an interpolant
     kernels = _kernels_for_grid(kernels, nonuniform)
@@ -451,12 +460,15 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
         pts64 = Float64.(pts)
         lo64  = ntuple(d -> Float64(lo[d]), D)
         hi64  = ntuple(d -> Float64(hi[d]), D)
-        make_axes = n_int -> _fit_axes(pts64, n_int, lo64, hi64, grid; alpha, ratio)
+        make_axes = n_int -> _fit_axes(pts64, n_int, lo64, hi64, grid;
+                                       alpha, ratio, nonuniform)
         axes, c_int, info = _fit_smooth(pts64, Float64.(f), kernels, qv, make_axes,
                                         n_given, g_cap, lambda, verbose; bc = bcs)
         n_int = ntuple(d -> length(axes[d]), D)
-        knots = nonuniform ? ntuple(d -> F.(axes[d]), D) :
-                             ntuple(d -> range(lo[d], hi[d], length = n_int[d]), D)
+        # on the package's own uniform grid the ends are the data's bounds, exactly
+        knots = grid === :uniform ?
+                ntuple(d -> range(lo[d], hi[d], length = n_int[d]), D) :
+                ntuple(d -> F.(axes[d]), D)
         return knots, F.(reshape(c_int, n_int)), info
     end
 
@@ -469,7 +481,13 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
     os = oversample > 0 ? Fs(oversample) : Fs(D == 1 ? 1.6 : D == 2 ? 2.5 : 2.0)
     n_int = n_given !== nothing ? n_given :
             ntuple(d -> max(ns[d], ceil(Int, os * Np^(1 / D)) + 1), D)
-    axes = _fit_axes(pts, n_int, lo, hi, grid; alpha, ratio)
+    axes = _fit_axes(pts, n_int, lo, hi, grid; alpha, ratio, nonuniform)
+    if grid === :adaptive && !_is_nonuniform_fit(axes, F)
+        # evenly spaced points, or alpha = 0: the adaptive knots came out uniform, and the
+        # fit is the one on that uniform grid
+        return fit_scattered(points, values; kernel, mode, grid = axes, q, solver, W,
+                             iters, tol, verbose)
+    end
 
     # ---- solver ---------------------------------------------------------------
     q_iso = _isotropic_order(qv)
@@ -501,7 +519,7 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
         # found by an iteration whose cost follows the point count and not the grid
         nonuniform &&
             throw(ArgumentError("solver = :dual needs a uniform grid; use :cholesky or " *
-                                ":qr with grid = :adaptive or user-supplied axes."))
+                                ":qr with grid = :adaptive or nonuniform user axes."))
         Fs === Float64 ||
             throw(ArgumentError("solver = :dual solves in Float64; use :cholesky for $Fs " *
                                 "data."))
@@ -644,12 +662,13 @@ function convolution_interpolation(points::AbstractMatrix, values::AbstractVecto
                                    derivative::Union{Int,Tuple{Vararg{Int}}}=0,
                                    extrap::Union{Symbol,AbstractExtrapolation}=Throw())
     D = size(points, 1)
-    nonuniform = grid !== :uniform
-    kernel_res = kernel === :auto ? _default_scattered_kernel(D, mode, nonuniform) : kernel
     knots, vals, _ = fit_scattered(points, values;
-                                   kernel = kernel_res, mode, grid, alpha, ratio, gridsize,
+                                   kernel, mode, grid, alpha, ratio, gridsize,
                                    oversample, q, lambda, solver, support, margin, W,
                                    iters, tol, verbose)
+    # the fitted knots decide, as they did in the fit: user axes can be uniform
+    nonuniform = !_all_uniform(knots)
+    kernel_res = kernel === :auto ? _default_scattered_kernel(D, mode, nonuniform) : kernel
     # an antiderivative sums over every knot, so it cannot be formed from a grid that the
     # support left partly empty
     if any(<(0), derivative) && _scattered_has_nan(vals)

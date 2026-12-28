@@ -144,6 +144,41 @@ end
         @test maximum(abs.(sau.(kau[1]) .- vau)) < 1e-10
     end
 
+    @testset "user axes that are uniform are a uniform grid" begin
+        println("    - Testing user axes with evenly spaced knots")
+        pts = halton_points(2, 60)
+        f = [sin(3 * pts[1, i]) * cos(2 * pts[2, i]) for i in 1:60]
+        # the largest miss of an interpolant at the data
+        miss(itp) = maximum(abs(itp(pts[1, i], pts[2, i]) - f[i]) for i in 1:60)
+        ax = collect(range(0.0, 1.0, length = 14))
+        for kern in (:a3, :a4, :b5, :b7)
+            # the interpolant built by hand and by the one-call method both hit the data
+            ku, vu, viol = fit_scattered(pts, f; mode = :exact, grid = (ax, ax),
+                                         kernel = kern)
+            @test viol < 1e-9
+            @test miss(convolution_interpolation(ku, vu; kernel = kern, bc = :poly)) < 1e-9
+            itp = convolution_interpolation(pts, f; mode = :exact, grid = (ax, ax),
+                                            kernel = kern)
+            @test miss(itp) < 1e-9
+        end
+        # the axes that `gridsize` builds give the fit of `gridsize`
+        ends = ntuple(d -> extrema(pts[d, :]), 2)
+        same = ntuple(d -> collect(range(ends[d]..., length = 14)), 2)
+        _, by_size, _ = fit_scattered(pts, f; mode = :exact, gridsize = 14)
+        _, by_axes, _ = fit_scattered(pts, f; mode = :exact, grid = same)
+        @test maximum(abs.(by_axes .- by_size)) < 1e-10
+        # :smooth keeps the user's axes, also where they reach beyond the data
+        wide = range(-0.2, 1.2, length = 14)
+        kw, _, _ = fit_scattered(pts, f; mode = :smooth, grid = (wide, wide))
+        @test kw == (wide, wide)
+        # adaptive knots of evenly spaced points come out uniform
+        x = collect(range(0.0, 1.0, length = 40))
+        y = sin.(5 .* x)
+        itp = convolution_interpolation(reshape(x, 1, :), y; mode = :exact,
+                                        grid = :adaptive)
+        @test maximum(abs.(itp.(x) .- y)) < 1e-9
+    end
+
     @testset "guardrails" begin
         println("    - Testing adaptive-grid argument errors")
         pts = halton_points(2, 100)

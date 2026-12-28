@@ -109,7 +109,8 @@ function _nu_axis(kernel::Symbol, ax::AbstractVector, ::Type{F}) where {F}
     else
         # the kernels from `TABLE_KERNELS`: M ghosts per side from a degree-p Vandermonde
         # extrapolation, 2M weight polynomials per interval
-        M, p = nonuniform_b_params(kernel)
+        M, _ = nonuniform_b_params(kernel)
+        p = _ghost_degree(kernel, n_int)
         # the tables that the interpolant takes on this axis, or an exact fit would miss
         # its data
         if _has_uniform_tables(kernel) && is_uniform_grid(ax)

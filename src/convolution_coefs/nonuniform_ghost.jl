@@ -129,93 +129,112 @@ end
 
 
 # ══════════════════════════════════════════════════════════════
-# Ghost points for nonuniform b-kernels
+# Ghost points for the kernels with weight tables
 #
-# For b5 (M_eqs=5): 5 ghost points per side
-# For b7 (M_eqs=6): 6 ghost points per side, etc.
-#
-# Uses general Vandermonde solve (not closed-form) since we need
-# up to 9 ghost points with polynomial reproduction up to degree 13.
+# M_eqs ghost points per side: 3 for :n4 up to 9 for :b13. Each is the value at the ghost
+# knot of the polynomial through the data at the knots nearest the end, written as a
+# weighted sum of these data.
 # ══════════════════════════════════════════════════════════════
 
 """
-    nonuniform_b_ghost_coefficients(knots::AbstractVector{T}, num_ghost::Int,
-                                     poly_degree::Int, side::Symbol) where T
+    nonuniform_b_ghost_coefficients(knots, num_ghost, poly_degree, side)
 
-Compute ghost point extrapolation coefficients for nonuniform b-kernel boundaries.
+Weights that extrapolate the data to the ghost points at one end of an axis, for the kernels
+with weight tables.
 
-Uses a Vandermonde system to express each ghost point as a linear combination of the
-`poly_degree + 1` nearest interior points, enforcing polynomial reproduction. The system is
-set up in the local coordinate `(x - x_boundary) / h_end`, which leaves the coefficients
-unchanged and keeps it independent of where the grid lies, and solved in `BigFloat` at 256
-bits, since a Vandermonde on up to 14 nodes is ill-conditioned in any coordinate; the
-coefficients are rounded to `T` once, at the end.
+A ghost value is the value at the ghost knot of the polynomial of degree `poly_degree`
+through the `poly_degree + 1` data values nearest the end, so the weights are the Lagrange
+polynomials of these knots there. With the distances z from the end knot, in units of the
+end interval, ghost g lies at the distance g and the weight of knot j is
+
+    product over all k of (g - z[k]), divided by
+    (g - z[j]) times the product over k other than j of (z[j] - z[k])
 
 # Arguments
 - `knots`: Original (unexpanded) knot vector
 - `num_ghost`: Number of ghost points per side (= M_eqs)
-- `poly_degree`: Polynomial reproduction degree (= p_deg of the kernel)
+- `poly_degree`: Polynomial reproduction degree
 - `side`: `:left` or `:right`
 
 # Returns
-`Matrix{BigFloat}` of size `(num_ghost, poly_degree+1)`, at 256 bits, whatever `T` is: the
-coefficients are applied in `BigFloat` (see `create_nonuniform_b_coefs_perdim`), since
-rounding them to `T` first is what limits the wide kernels near the boundary.
-Row `g` gives coefficients for ghost point `g` (g=1 is closest to boundary).
+A matrix of size `(num_ghost, poly_degree + 1)`. Row `g` holds the weights of ghost point
+`g` (g = 1 is closest to the end), in the order of the knots. The weights of the wide
+kernels are large and of alternating sign, so they are returned with more digits than the
+data have: as `FloatPair` for Float32 and Float64 knots, and as `BigFloat` at 256 bits for
+any other type.
 """
-function nonuniform_b_ghost_coefficients(knots::AbstractVector{T}, num_ghost::Int,
-                                          poly_degree::Int, side::Symbol) where T
+function nonuniform_b_ghost_coefficients(knots::AbstractVector{<:Union{Float32,Float64}},
+                                         num_ghost::Int, poly_degree::Int, side::Symbol)
+    end_knot, neighbour, nearest = _end_knots(knots, poly_degree + 1, side)
+    # the differences of two knots are formed without error
+    x_end = Float64(end_knot)
+    width = _pair_difference(Float64(neighbour), x_end)
+    distances = [-(_pair_difference(Float64(x), x_end) / width) for x in nearest]
+    return _ghost_weights(distances, num_ghost)
+end
+
+function nonuniform_b_ghost_coefficients(knots::AbstractVector, num_ghost::Int,
+                                         poly_degree::Int, side::Symbol)
+    end_knot, neighbour, nearest = _end_knots(knots, poly_degree + 1, side)
+    return setprecision(BigFloat, 256) do
+        x_end = BigFloat(end_knot)
+        width = BigFloat(neighbour) - x_end
+        distances = [-((BigFloat(x) - x_end) / width) for x in nearest]
+        _ghost_weights(distances, num_ghost)
+    end
+end
+
+# Degree of the polynomials that extrapolate the data to the ghosts of `kernel` on an axis
+# with `n` knots. For the kernels with closed-form tables it is one above the degree of the
+# kernel. The derivatives at the knots near an end are then nearly as accurate as elsewhere;
+# for :n4, :n7 and :n9 they are those of the difference formula of the kernel on its usual
+# number of knots, moved to lie inside the grid. An axis with too few knots for this, and
+# the projected kernels, take the degree of the kernel.
+function _ghost_degree(kernel::Symbol, n::Int)
+    _, degree = nonuniform_b_params(kernel)
+    if haskey(KNOT_DERIVATIVES, kernel) && n >= degree + 2
+        return degree + 1
+    end
+    return degree
+end
+
+# The knot at one end of an axis, the knot next to it and the `count` knots nearest the end
+function _end_knots(knots::AbstractVector, count::Int, side::Symbol)
     n = length(knots)
-    n_stencil = poly_degree + 1
+    if side === :left
+        return knots[1], knots[2], view(knots, 1:count)
+    end
+    return knots[n], knots[n-1], view(knots, n-count+1:n)
+end
 
-    # Positions are mapped to ξ = (x - x_boundary) / h_end, with x_boundary the boundary
-    # knot and h_end the spacing of the end interval (the ghost spacing). Polynomial
-    # reproduction is invariant under this affine map, so the coefficients are unchanged,
-    # but the Vandermonde entries become O(1) … O(p) instead of x^p for wherever the grid
-    # happens to lie. The solve itself runs in BigFloat: the extrapolation coefficients of
-    # the wide kernels are large and of alternating sign, and a Vandermonde on up to 14
-    # nodes loses more digits than Float64 has, so a Float64 solve would leave errors in the
-    # ghosts far above rounding. The knots are widened to BigFloat exactly (Float64 →
-    # BigFloat is exact), and the coefficients are rounded to T once, at the end.
-    coef_big = setprecision(BigFloat, 256) do
-        B = BigFloat
-        if side == :left
-            x0 = B(knots[1])
-            h  = B(knots[2]) - x0
-            ξ  = [(B(knots[k]) - x0) / h for k in 1:n_stencil]        # 0, h1/h, …
-            ghost_ξ = g -> -B(g)                                      # ghost g at x_1 - g*h
-        else  # :right
-            x0 = B(knots[end])
-            h  = x0 - B(knots[end-1])
-            ξ  = [(B(knots[k]) - x0) / h for k in (n - n_stencil + 1):n]  # …, -h_n/h, 0
-            ghost_ξ = g -> B(g)                                       # ghost g at x_n + g*h
-        end
-
-        # Vandermonde in ξ: V[k, m] = ξ[k]^(m-1), the same for every ghost
-        V = zeros(B, n_stencil, n_stencil)
-        for k in 1:n_stencil
-            V[k, 1] = one(B)
-            for m in 2:n_stencil
-                V[k, m] = V[k, m-1] * ξ[k]
+# The weights of the knots at `distances` from the end knot, counted outwards, for the
+# ghosts at the distances 1 to `num_ghost`
+function _ghost_weights(distances::Vector{W}, num_ghost::Int) where {W}
+    n = length(distances)
+    # the part of each weight that is the same for all ghosts
+    inverses = Vector{W}(undef, n)
+    for j in 1:n
+        denominator = one(W)
+        for k in 1:n
+            if k != j
+                denominator *= distances[j] - distances[k]
             end
         end
-        Vt = factorize(V')
-
-        coef = zeros(B, num_ghost, n_stencil)
-        for g in 1:num_ghost
-            # Target: ghost_ξ^(m-1) for m = 1, ..., n_stencil
-            target = zeros(B, n_stencil)
-            gp_pow = one(B)
-            for m in 1:n_stencil
-                target[m] = gp_pow
-                gp_pow *= ghost_ξ(g)
-            end
-            coef[g, :] = Vt \ target
-        end
-        coef
+        inverses[j] = one(W) / denominator
     end
 
-    return coef_big
+    weights = Matrix{W}(undef, num_ghost, n)
+    for g in 1:num_ghost
+        ghost = W(Float64(g))
+        numerator = one(W)
+        for k in 1:n
+            numerator *= ghost - distances[k]
+        end
+        for j in 1:n
+            weights[g, j] = numerator * inverses[j] / (ghost - distances[j])
+        end
+    end
+    return weights
 end
 
 
@@ -230,19 +249,17 @@ interpolation.
 # Arguments
 - `vs`: Input data values on the interior grid
 - `knots`: Tuple of knot vectors, one per dimension
-- `degrees`: B-kernel symbol per dimension (`:b5`, `:b7`, `:b9`, `:b11`, `:b13`)
+- `degrees`: Kernel symbol per dimension (`:n4`, `:n5`, `:n7`, `:n9`, `:b11`, `:b13`)
 
 # Returns
 The coefficient array, with `M_eqs` ghost points per side in every dimension, each
 dimension by the `M_eqs` of its own kernel. The ghost values are filled dimension by
-dimension (see `_fill_b_ghosts!`).
+dimension (see `_fill_b_ghosts!`), by polynomials of the degree of `_ghost_degree`.
 """
 function create_nonuniform_b_coefs_perdim(vs::AbstractArray{T,N},
                                            knots::NTuple{N,AbstractVector},
                                            degrees::NTuple{N,Symbol}) where {T,N}
-    params  = ntuple(d -> nonuniform_b_params(degrees[d]), N)
-    M_eqs_d = ntuple(d -> params[d][1], N)
-    p_deg_d = ntuple(d -> params[d][2], N)
+    M_eqs_d = ntuple(d -> nonuniform_b_params(degrees[d])[1], N)
 
     # Each dim padded by its own M_eqs
     new_dims = ntuple(d -> size(vs, d) + 2 * M_eqs_d[d], N)
@@ -256,8 +273,9 @@ function create_nonuniform_b_coefs_perdim(vs::AbstractArray{T,N},
     for dim in 1:N
         ng = M_eqs_d[dim]
         k  = knots[dim]
-        gc_left  = nonuniform_b_ghost_coefficients(k, ng, p_deg_d[dim], :left)
-        gc_right = nonuniform_b_ghost_coefficients(k, ng, p_deg_d[dim], :right)
+        ghost_degree = _ghost_degree(degrees[dim], size(vs, dim))
+        gc_left  = nonuniform_b_ghost_coefficients(k, ng, ghost_degree, :left)
+        gc_right = nonuniform_b_ghost_coefficients(k, ng, ghost_degree, :right)
         _fill_b_ghosts!(c, gc_left, gc_right, dim, ng, size(vs, dim))
     end
 
@@ -272,9 +290,8 @@ end
 # therefore kept as a pair of Float64 (see `_split_leading`) and each ghost is formed by a
 # compensated sum in Float64 (see `_compensated_add`), which gives the result of a sum in
 # BigFloat. The data are widened to Float64 exactly, and each ghost is rounded to T once.
-function _fill_b_ghosts!(c::AbstractArray{T,N}, gc_left::Matrix{BigFloat},
-                         gc_right::Matrix{BigFloat}, dim::Int, ng::Int,
-                         n_dim::Int) where {T<:Union{Float32,Float64},N}
+function _fill_b_ghosts!(c::AbstractArray{T,N}, gc_left::Matrix, gc_right::Matrix,
+                         dim::Int, ng::Int, n_dim::Int) where {T<:Union{Float32,Float64},N}
     left_hi, left_lo = _split_leading(gc_left)
     right_hi, right_lo = _split_leading(gc_right)
     n_interior_pts = size(gc_left, 2)
@@ -313,23 +330,23 @@ end
 
 # Ghost values of `c` along dimension `dim`, for every other data type, BigFloat among
 # them: the same ghosts as the method above, formed in BigFloat at 256 bits. The
-# coefficients come from the solve in BigFloat, the data are widened to BigFloat, and each
-# ghost is rounded to T once.
-function _fill_b_ghosts!(c::AbstractArray{T,N}, gc_left::Matrix{BigFloat},
-                         gc_right::Matrix{BigFloat}, dim::Int, ng::Int,
-                         n_dim::Int) where {T,N}
+# coefficients and the data are widened to BigFloat, and each ghost is rounded to T once.
+function _fill_b_ghosts!(c::AbstractArray{T,N}, gc_left::Matrix, gc_right::Matrix,
+                         dim::Int, ng::Int, n_dim::Int) where {T,N}
     n_interior_pts = size(gc_left, 2)
     new_dims = size(c)
     # the first data value that the right ghosts read, as a position in `c` along `dim`
     right_start = ng + n_dim - n_interior_pts
     setprecision(BigFloat, 256) do
+        left = BigFloat.(gc_left)
+        right = BigFloat.(gc_right)
         for idx in CartesianIndices(ntuple(d -> d == dim ? (1:1) : (1:new_dims[d]), N))
             for g in 1:ng
                 ghost_idx = ntuple(d -> d == dim ? ng + 1 - g : idx[d], N)
                 val = zero(BigFloat)
                 for k_idx in 1:n_interior_pts
                     src_idx = ntuple(d -> d == dim ? ng + k_idx : idx[d], N)
-                    val += gc_left[g, k_idx] * BigFloat(c[src_idx...])
+                    val += left[g, k_idx] * BigFloat(c[src_idx...])
                 end
                 c[ghost_idx...] = T(val)
             end
@@ -339,7 +356,7 @@ function _fill_b_ghosts!(c::AbstractArray{T,N}, gc_left::Matrix{BigFloat},
                 val = zero(BigFloat)
                 for k_idx in 1:n_interior_pts
                     src_idx = ntuple(d -> d == dim ? right_start + k_idx : idx[d], N)
-                    val += gc_right[g, k_idx] * BigFloat(c[src_idx...])
+                    val += right[g, k_idx] * BigFloat(c[src_idx...])
                 end
                 c[ghost_idx...] = T(val)
             end

@@ -4,6 +4,24 @@ println("-"^60)
 
 using StaticArrays
 
+# The weights of the ghosts at one end of an axis from the linear system that asks for the
+# polynomials up to degree `p` to be reproduced, solved in BigFloat at 256 bits: the
+# reference for the closed-form weights of `nonuniform_b_ghost_coefficients`
+function vandermonde_ghost_weights(knots::AbstractVector, ng::Int, p::Int, side::Symbol)
+    n = length(knots)
+    return setprecision(BigFloat, 256) do
+        x = big.(knots)
+        if side === :left
+            z = [(x[k] - x[1]) / (x[1] - x[2]) for k in 1:p+1]
+        else
+            z = [(x[k] - x[n]) / (x[n] - x[n-1]) for k in n-p:n]
+        end
+        system = [z[k]^m for m in 0:p, k in 1:p+1]
+        targets = [big(g)^m for m in 0:p, g in 1:ng]
+        Matrix(transpose(system \ targets))
+    end
+end
+
 # The ghost fill of the nonuniform b kernels with every sum formed in BigFloat at 256 bits:
 # the reference for `create_nonuniform_b_coefs_perdim`, which forms the same ghosts by
 # compensated sums in Float64
@@ -17,11 +35,9 @@ function bigfloat_ghost_reference(vs::AbstractArray{T,N}, knots::NTuple{N,Abstra
     c[inner...] = vs
     for dim in 1:N
         ng = ghosts[dim]
-        p = params[dim][2]
-        gc_left = ConvolutionInterpolations.nonuniform_b_ghost_coefficients(knots[dim], ng,
-                                                                           p, :left)
-        gc_right = ConvolutionInterpolations.nonuniform_b_ghost_coefficients(knots[dim], ng,
-                                                                            p, :right)
+        p = ConvolutionInterpolations._ghost_degree(degrees[dim], size(vs, dim))
+        gc_left = vandermonde_ghost_weights(knots[dim], ng, p, :left)
+        gc_right = vandermonde_ghost_weights(knots[dim], ng, p, :right)
         n_stencil = size(gc_left, 2)
         n_dim = size(vs, dim)
         right_start = ng + n_dim - n_stencil
@@ -99,7 +115,7 @@ rough_test_data(seed::Int, dims::Int...) = 2 .* stable_rand(seed, dims...) .- 1
         println("    - leading part and remainder reproduce the BigFloat coefficients...")
         knots = stretched_test_axis(41)
         ng, p = ConvolutionInterpolations.nonuniform_b_params(:b13)
-        c = ConvolutionInterpolations.nonuniform_b_ghost_coefficients(knots, ng, p, :left)
+        c = vandermonde_ghost_weights(knots, ng, p, :left)
         c_hi, c_lo = ConvolutionInterpolations._split_leading(c)
         @test c_hi == Float64.(c)
         setprecision(BigFloat, 256) do
@@ -109,10 +125,10 @@ rough_test_data(seed::Int, dims::Int...) = 2 .* stable_rand(seed, dims...) .- 1
     end
 
     @testset "a compensated sum equals the BigFloat sum" begin
-        println("    - ghost sums of :b13 on a stretched axis, compensated against BigFloat...")
+        println("    - ghost sums of :b13 on a stretched axis against BigFloat...")
         knots = stretched_test_axis(41)
         ng, p = ConvolutionInterpolations.nonuniform_b_params(:b13)
-        c = ConvolutionInterpolations.nonuniform_b_ghost_coefficients(knots, ng, p, :left)
+        c = vandermonde_ghost_weights(knots, ng, p, :left)
         c_hi, c_lo = ConvolutionInterpolations._split_leading(c)
         y = rough_test_data(21, p + 1)
         compensated = zeros(ng)
@@ -141,19 +157,39 @@ end
 
 @testset "nonuniform b-kernel ghost fill" begin
 
+    @testset "closed-form weights" begin
+        println("    - the ghost weights against the solution of the linear system...")
+        CI = ConvolutionInterpolations
+        for kernel in (:n4, :n5, :n7, :n9, :b11, :b13), side in (:left, :right),
+            knots in (cosine_test_axis(41), stretched_test_axis(41),
+                      Float32.(stretched_test_axis(41)))
+            ng, p = CI.nonuniform_b_params(kernel)
+            reference = vandermonde_ghost_weights(knots, ng, p, side)
+            pairs = CI.nonuniform_b_ghost_coefficients(knots, ng, p, side)
+            @test eltype(pairs) === CI.FloatPair
+            @test size(pairs) == (ng, p + 1)
+            @test all(abs.(BigFloat.(pairs) .- reference) .<= 1e-28 .* abs.(reference))
+            # knots in BigFloat give weights in BigFloat
+            weights = CI.nonuniform_b_ghost_coefficients(big.(knots), ng, p, side)
+            @test eltype(weights) === BigFloat
+            @test all(abs.(weights .- reference) .<= 1e-50 .* abs.(reference))
+        end
+    end
+
     @testset "Float64 data, 1D and 2D" begin
-        println("    - every b kernel, Runge and rough data, against the BigFloat fill...")
+        println("    - every kernel, Runge and rough data, against the BigFloat fill...")
         cosine = cosine_test_axis(41)
         stretched = stretched_test_axis(41)
         cosine_2d = cosine_test_axis(31)
         stretched_2d = stretched_test_axis(31)
         runge = [1 / (1 + 25 * x^2) for x in stretched]
-        for kernel in (:b5, :b7, :b9, :b11, :b13)
+        for kernel in (:n4, :n5, :n7, :n9, :b11, :b13)
             filled, reference = ghost_fill_pair(runge, (stretched,), kernel)
             @test filled == reference
             filled, reference = ghost_fill_pair(rough_test_data(31, 41), (cosine,), kernel)
             @test filled == reference
-            filled, reference = ghost_fill_pair(rough_test_data(32, 41), (stretched,), kernel)
+            filled, reference = ghost_fill_pair(rough_test_data(32, 41), (stretched,),
+                                                kernel)
             @test filled == reference
             # in 2D the ghosts of the second axis are formed from those of the first
             filled, reference = ghost_fill_pair(rough_test_data(33, 31, 31),
@@ -163,9 +199,9 @@ end
     end
 
     @testset "Float64 data, 3D" begin
-        println("    - :b5 and :b13 in 3D against the BigFloat fill...")
+        println("    - :n5 and :b13 in 3D against the BigFloat fill...")
         knots = (cosine_test_axis(21), stretched_test_axis(21), cosine_test_axis(21))
-        for kernel in (:b5, :b13)
+        for kernel in (:n5, :b13)
             filled, reference = ghost_fill_pair(rough_test_data(41, 21, 21, 21), knots,
                                                 kernel)
             @test filled == reference
@@ -177,7 +213,7 @@ end
         stretched = Float32.(stretched_test_axis(41))
         cosine_2d = Float32.(cosine_test_axis(31))
         stretched_2d = Float32.(stretched_test_axis(31))
-        for kernel in (:b5, :b7, :b9, :b11, :b13)
+        for kernel in (:n4, :n5, :n7, :n9, :b11, :b13)
             filled, reference = ghost_fill_pair(Float32.(rough_test_data(51, 41)),
                                                 (stretched,), kernel)
             @test eltype(filled) === Float32
@@ -194,12 +230,14 @@ end
         first_part = rough_test_data(61, 31, 31)
         second_part = rough_test_data(62, 31, 31)
         vs = [SVector(first_part[i, j], second_part[i, j]) for i in 1:31, j in 1:31]
-        for kernel in (:b5, :b9, :b13)
+        for kernel in (:n5, :n9, :b13)
             kernels = (kernel, kernel)
             filled = ConvolutionInterpolations.create_nonuniform_b_coefs_perdim(vs, knots,
                                                                                kernels)
-            @test getindex.(filled, 1) == bigfloat_ghost_reference(first_part, knots, kernels)
-            @test getindex.(filled, 2) == bigfloat_ghost_reference(second_part, knots, kernels)
+            for (component, part) in enumerate((first_part, second_part))
+                @test getindex.(filled, component) ==
+                      bigfloat_ghost_reference(part, knots, kernels)
+            end
         end
     end
 
@@ -207,10 +245,10 @@ end
         println("    - BigFloat data in 1D: BigFloat ghosts, equal to the Float64 ones...")
         stretched = stretched_test_axis(41)
         y = rough_test_data(71, 41)
-        for kernel in (:b5, :b13)
+        for kernel in (:n5, :b13)
             kernels = (kernel,)
-            filled = ConvolutionInterpolations.create_nonuniform_b_coefs_perdim(y, (stretched,),
-                                                                               kernels)
+            filled = ConvolutionInterpolations.create_nonuniform_b_coefs_perdim(
+                y, (stretched,), kernels)
             filled_big = ConvolutionInterpolations.create_nonuniform_b_coefs_perdim(
                 big.(y), (big.(stretched),), kernels)
             @test eltype(filled_big) === BigFloat
@@ -219,12 +257,12 @@ end
     end
 
     @testset "exact ties differ by one unit at most" begin
-        println("    - linear data, whose exact ghosts can lie midway between two numbers...")
+        println("    - linear data, whose ghosts can lie midway between two numbers...")
         # data equal to the knots: the exact ghost values are then short binary numbers,
         # and one that lies midway between two Float64 numbers may be rounded either way
         stretched = stretched_test_axis(41)
         cosine = cosine_test_axis(41)
-        for kernel in (:b5, :b7, :b9, :b11, :b13)
+        for kernel in (:n4, :n5, :n7, :n9, :b11, :b13)
             filled, reference = ghost_fill_pair(copy(stretched), (stretched,), kernel)
             @test largest_ulp_difference(filled, reference) <= 1
             filled, reference = ghost_fill_pair(copy(cosine), (cosine,), kernel)

@@ -25,6 +25,13 @@ end
 # The pair rounded to one Float64
 Base.Float64(a::FloatPair) = a.hi + a.lo
 
+# The pair as a BigFloat, exact at 256 bits for numbers of ordinary size
+Base.BigFloat(a::FloatPair) = BigFloat(a.hi) + BigFloat(a.lo)
+
+# Coefficients that are pairs already, split as the BigFloat coefficients in
+# compensated_sum.jl are
+_split_leading(c::AbstractMatrix{FloatPair}) = getfield.(c, :hi), getfield.(c, :lo)
+
 Base.zero(::Type{FloatPair}) = FloatPair(0.0, 0.0)
 Base.zero(::FloatPair) = FloatPair(0.0, 0.0)
 Base.one(::Type{FloatPair}) = FloatPair(1.0, 0.0)

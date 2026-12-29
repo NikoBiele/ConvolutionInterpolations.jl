@@ -158,14 +158,16 @@ Two modes:
   - `:cholesky` factors the Jacobi-equilibrated SPD normal system in the grid
     unknowns with CHOLMOD. With the narrow kernels its error is set by the
     fit, not by roundoff. It is the cheapest choice in 1D and 2D; from 3D on
-    the memory and time of the factorization grow steeply with the grid. If
-    the system loses positive definiteness numerically it falls back to `:qr`
-    while that is affordable, and raises an error otherwise.
+    the memory and time of the factorization grow steeply with the grid. Wide
+    kernels and very fine grids make the system ill-conditioned: the fit still
+    reproduces the data, but roundoff lowers its accuracy between the points.
+    The solver estimates this and uses `:qr` instead while that is affordable.
+    Where it is not, it warns if the loss can be large, and raises an error if
+    the system cannot be factorized at all.
   - `:qr` solves each multiplier iteration as a sparse least-squares problem
     via SPQR without forming normal equations; it is several times slower but
     lowers the roundoff floor of the wide kernels, which rises with the
-    kernel's width. Use `solver=:qr, kernel=:b7` when chasing the deepest
-    accuracy. Its memory grows as the rows times the unknowns of the
+    kernel's width. Its memory grows as the rows times the unknowns of the
     least-squares system, which limits it to small grids from 3D up.
   - `:dual` finds the grid of `:cholesky` without factorizing in the grid
     unknowns: it solves a dense system with one unknown per data point and

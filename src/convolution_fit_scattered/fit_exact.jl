@@ -80,6 +80,31 @@ end
 # largest sparse-QR fallback of :cholesky, estimated as rows x unknowns x 8 bytes
 const _EXACT_QR_FALLBACK_BYTES = 2^31
 
+# The smallest eigenvalue of the equilibrated normal matrix says how far its Cholesky factor
+# can be trusted: when it is small, a fit can reproduce the data and still be wrong between
+# the data points. Both limits are in units of the rounding of the element type.
+# Below the first, about 1e-10 in Float64, the values between the points lose digits, and
+# the sparse QR is used if it is affordable
+const _EXACT_QR_EIGENVALUE = 5e5
+# below the second, about 1e-12, they can be plainly wrong, and a fit that keeps the
+# Cholesky result warns
+const _EXACT_WARN_EIGENVALUE = 5e3
+
+"""Estimate of the smallest eigenvalue of the `n x n` matrix with the Cholesky factor `fac`,
+by three steps of inverse iteration from a fixed vector of signs. Each step costs one solve
+with the factor."""
+function _smallest_eigenvalue(fac, n::Int, ::Type{F}) where {F}
+    x = F.(vec(_smooth_probes(n, 1)))
+    x ./= norm(x)
+    lambda = zero(F)
+    for _ in 1:3
+        y = fac \ x
+        lambda = 1 / norm(y)
+        x = lambda .* y
+    end
+    return lambda
+end
+
 """Collocation matrix `A` and roughness penalty `P` of the exact fit on the interior
 unknowns of a uniform grid: the two parts of the normal matrix `W A'A + P`. Neither the
 ghost-extended operators nor the roughness operator are formed: `A` comes from
@@ -135,8 +160,11 @@ end
 
 """Cholesky-based multiplier iteration on the normal equations `W A'A + P`, with `P` the
 roughness penalty on the unknowns of `A`, for every data vector in `fs`: the normal matrix
-is factorized once. Returns `(cs, viols)`, one grid and one largest data misfit per data
-vector, or `nothing` if the normal matrix is not numerically positive definite."""
+is factorized once. Returns `(result, smallest)`. `result` is `(cs, viols)`, one grid and
+one largest data misfit per data vector, or `nothing` if the normal matrix is not
+numerically positive definite. `smallest` is the estimated smallest eigenvalue of the
+equilibrated matrix, zero without a result: close to rounding, it means that the values
+between the data points are inaccurate, which the misfit does not show."""
 function _scattered_auglag_normal(A::SparseMatrixCSC{F}, fs::Vector{Vector{F}},
                                   P::SparseMatrixCSC{F}, W::F, iters::Int, tol::F,
                                   verbose::Bool) where {F}
@@ -165,8 +193,9 @@ function _scattered_auglag_normal(A::SparseMatrixCSC{F}, fs::Vector{Vector{F}},
         nothing
     end
     if fac === nothing
-        return nothing
+        return nothing, zero(F)
     end
+    smallest = _smallest_eigenvalue(fac, size(H, 1), F)
     M = length(fs)
     cs    = Vector{Vector{F}}(undef, M)
     viols = Vector{F}(undef, M)
@@ -175,46 +204,66 @@ function _scattered_auglag_normal(A::SparseMatrixCSC{F}, fs::Vector{Vector{F}},
         cs[m], viols[m] = _scattered_iterate_normal(fac, d, A, fs[m], W, iters, tol,
                                                     verbose)
     end
-    return cs, viols
+    return (cs, viols), smallest
+end
+
+"""Exact fit on the unknowns of `A` for every data vector in `fs`: by the normal equations
+`W A'A + P` where they can be trusted, and otherwise by the sparse QR of the stacked
+least-squares system, which does not square the condition number. `roughness()` builds the
+operator `R` with `P = R'R` that the QR needs, and is called only then. The memory of the QR
+grows as rows x unknowns, so it is used only while that stays small
+(`_EXACT_QR_FALLBACK_BYTES`). Beyond that, a normal matrix that could not be factorized is an
+error, and one that is too close to singular gives its result with a warning. `remedy` tells
+the user what avoids the ill-conditioned system. Returns `(cs, viols)`, one grid and one
+largest data misfit per data vector."""
+function _scattered_normal_or_qr(A::SparseMatrixCSC{F}, fs::Vector{Vector{F}},
+                                 P::SparseMatrixCSC{F}, roughness, W::F, iters::Int,
+                                 tol::F, verbose::Bool, remedy::String) where {F}
+    result, smallest = _scattered_auglag_normal(A, fs, P, W, iters, tol, verbose)
+    if smallest > F(_EXACT_QR_EIGENVALUE) * eps(F)
+        return result
+    end
+    R = roughness()
+    qr_bytes = (size(A, 1) + size(R, 1)) * size(A, 2) * sizeof(F)
+    if qr_bytes <= _EXACT_QR_FALLBACK_BYTES
+        verbose && println("  fit_scattered: the normal equations are too " *
+                           "ill-conditioned, solving by sparse QR instead")
+        return _scattered_auglag(A, fs, R, W, iters, tol, verbose, Val(:qr))
+    end
+    problem = "fit_scattered (:exact): the normal equations of solver = :cholesky are " *
+              "too ill-conditioned on this grid ($(size(A, 2)) unknowns for " *
+              "$(size(A, 1)) points)"
+    qr_cost = "sparse QR instead could need up to " *
+              "$(round(qr_bytes / 2^30; digits = 1)) GB"
+    if result === nothing
+        error("$problem, and $qr_cost. $remedy.")
+    end
+    if smallest <= F(_EXACT_WARN_EIGENVALUE) * eps(F)
+        @warn "$problem, so the fit may be inaccurate between the data points, even " *
+              "where it reproduces the data; $qr_cost. $remedy."
+    end
+    return result
 end
 
 """Exact fit by the `:cholesky` solver on the given axes, for every data vector in `fs`:
-the multiplier iteration on the normal equations, and the fitted interior values with the
-largest data misfit of each data vector, `(cs, viols)`. If the normal matrix has lost
-positive definiteness numerically (large grids with few data rows), the fit falls back to
-the sparse QR of the stacked least-squares system, which does not square the condition
-number. Its memory grows as rows x unknowns, so it is the fallback only while that stays
-small, and an error otherwise. The roughness operator that the QR needs is built only
-then."""
+the fitted interior values with the largest data misfit of each data vector, `(cs, viols)`.
+Where the normal equations are too ill-conditioned (wide kernels, or large grids with few
+data points), the fit falls back to sparse QR, see `_scattered_normal_or_qr`."""
 function _scattered_exact_cholesky(pts::AbstractMatrix{F}, fs::Vector{Vector{F}},
                                    kernels::NTuple{D,Symbol},
                                    axes::NTuple{D,<:AbstractVector}, qv::NTuple{D,Int},
                                    W::F, iters::Int, tol::F, verbose::Bool) where {F,D}
     A, P = _scattered_normal_parts(pts, kernels, axes, qv)
-    result = _scattered_auglag_normal(A, fs, P, W, iters, tol, verbose)
-    if result !== nothing
-        return result
-    end
-    A, R = _scattered_operators(pts, kernels, axes, qv; isotropic = true)
-    # unknowns far from the data are the usual cause; where the support applies (uniform
+    roughness() = _scattered_operators(pts, kernels, axes, qv; isotropic = true)[2]
+    # unknowns far from the data are a usual cause; where the support applies (uniform
     # grids from 2D), it is the first remedy
-    remedy = "Use solver = :dual on a uniform grid, or a smaller gridsize/oversample"
+    remedy = "Use a narrower kernel, a smaller gridsize/oversample, or solver = :qr if " *
+             "the memory allows"
     if D >= 2 && all(ax -> ax isa AbstractRange, axes)
         remedy = "If the data leave part of their bounding box empty, pass " *
                  "support = :data, which fits on the knots near the data only. " *
-                 "Otherwise use solver = :dual on a uniform grid, or a smaller " *
-                 "gridsize/oversample"
+                 "Otherwise use solver = :dual, a narrower kernel, a smaller " *
+                 "gridsize/oversample, or solver = :qr if the memory allows"
     end
-    qr_bytes = (size(A, 1) + size(R, 1)) * size(A, 2) * sizeof(F)
-    if qr_bytes > _EXACT_QR_FALLBACK_BYTES
-        error("fit_scattered (:exact): the normal equations are not numerically " *
-              "positive definite on this grid ($(size(A, 2)) unknowns for " *
-              "$(size(A, 1)) points), and solving by sparse QR instead would need " *
-              "about $(round(qr_bytes / 2^30; digits = 1)) GB. $remedy; solver = :qr " *
-              "forces the sparse QR.")
-    end
-    @warn "fit_scattered (:exact): the normal equations are not numerically positive " *
-          "definite on this grid ($(size(A, 2)) unknowns for $(size(A, 1)) points); " *
-          "falling back to solver = :qr. $remedy to avoid this."
-    return _scattered_auglag(A, fs, R, W, iters, tol, verbose, Val(:qr))
+    return _scattered_normal_or_qr(A, fs, P, roughness, W, iters, tol, verbose, remedy)
 end

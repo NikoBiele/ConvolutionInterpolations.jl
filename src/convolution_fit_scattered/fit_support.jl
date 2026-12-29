@@ -383,10 +383,9 @@ Unknowns far from every data point are held by the roughness penalty alone, and 
 that leave much of their bounding box empty they make the normal matrix lose positive
 definiteness. Here they are left out, together with every roughness row that reaches
 beyond the support, so the completion is free at the edge of the support. If the support
-is the whole grid, the fit is that of `_scattered_exact_cholesky`. If the normal matrix of
-the support still loses positive definiteness, the fit falls back to the sparse QR of the
-stacked least-squares system while that is affordable, as `_scattered_exact_cholesky`
-does.
+is the whole grid, the fit is that of `_scattered_exact_cholesky`. If the normal equations
+on the support are still too ill-conditioned, the fit falls back to sparse QR
+(`_scattered_normal_or_qr`).
 
 Data in separate regions give a support in separate parts, each fitted from its own data
 points. Before the solve every part is checked to be determined by them
@@ -421,23 +420,9 @@ function _scattered_exact_support(pts::AbstractMatrix{F}, fs::Vector{Vector{F}},
     # every separate part of the support must be determined by its own data points
     _check_support_groups(pts, A, R, q)
 
-    result = _scattered_auglag_normal(A, fs, R' * R, W, iters, tol, verbose)
-    if result === nothing
-        qr_bytes = (size(A, 1) + size(R, 1)) * size(A, 2) * sizeof(F)
-        if qr_bytes > _EXACT_QR_FALLBACK_BYTES
-            error("fit_scattered (:exact, support = :data): the normal equations are not " *
-                  "numerically positive definite on the support ($(size(A, 2)) unknowns " *
-                  "for $(size(A, 1)) points), and solving by sparse QR instead would " *
-                  "need about $(round(qr_bytes / 2^30; digits = 1)) GB. Use a smaller " *
-                  "gridsize/oversample or a smaller margin.")
-        end
-        @warn "fit_scattered (:exact, support = :data): the normal equations are not " *
-              "numerically positive definite on the support ($(size(A, 2)) unknowns " *
-              "for $(size(A, 1)) points); falling back to the sparse QR. A smaller " *
-              "gridsize/oversample avoids this."
-        result = _scattered_auglag(A, fs, R, W, iters, tol, verbose, Val(:qr))
-    end
-    cs_support, viols = result
+    remedy = "Use a narrower kernel, a smaller gridsize/oversample or a smaller margin"
+    cs_support, viols = _scattered_normal_or_qr(A, fs, R' * R, () -> R, W, iters, tol,
+                                                verbose, remedy)
 
     # the grid of each data vector: its values on the support, NaN at every other knot
     cs = Vector{Vector{F}}(undef, length(fs))

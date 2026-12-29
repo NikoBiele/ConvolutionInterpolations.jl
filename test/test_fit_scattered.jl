@@ -116,6 +116,38 @@ end
         @test maximum(abs, v_cholesky .- v_qr) < 1e-4
     end
 
+    @testset "ill-conditioned normal equations" begin
+        println("    - Testing the fallback of :cholesky for wide kernels")
+        # inverse iteration finds the smallest eigenvalue of a matrix that is known
+        entries = [1.0, 0.5, 3e-4, 1e-9]
+        matrix = ConvolutionInterpolations.sparse(1:4, 1:4, entries)
+        factor = ConvolutionInterpolations._scattered_spd_factorize(matrix)
+        smallest = ConvolutionInterpolations._smallest_eigenvalue(factor, 4, Float64)
+        @test isapprox(smallest, 1e-9; rtol = 1e-6)
+
+        # with a wide kernel on a fine grid the normal equations are close to singular: the
+        # fit would reproduce the data and be wrong between the points
+        pts = halton_points(2, 200)
+        vals = [g2(pts[1, i], pts[2, i]) for i in 1:200]
+        ev = range(0.1, 0.9, length = 31)
+        # largest error between the data points
+        function error_between(solver, kernel)
+            knots, gvals, viol = fit_scattered(pts, vals; mode = :exact, solver, kernel,
+                                               gridsize = 24)
+            itp = convolution_interpolation(knots, gvals; kernel, bc = :poly)
+            @test viol < 1e-9
+            return maximum(abs(itp(x, y) - g2(x, y)) for x in ev, y in ev)
+        end
+        for kernel in (:b5, :b7, :b9)
+            error_cholesky = error_between(:cholesky, kernel)
+            error_qr = error_between(:qr, kernel)
+            println("      $kernel: error between the points, :cholesky ",
+                    round(error_cholesky; sigdigits = 2), ", :qr ",
+                    round(error_qr; sigdigits = 2))
+            @test error_cholesky < 3 * error_qr
+        end
+    end
+
     @testset ":smooth fits noisy data" begin
         println("    - Testing scattered fit with smoothing (:smooth)")
         pts = jittered_pts(40, 0.35, 9)

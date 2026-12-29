@@ -15,8 +15,8 @@ Returns an array of the same size as `values` with noise reduced.
   effective noise reduction.
 
 An `ArgumentError` is thrown when the knots do not match the data or are not uniform. For
-noisy data that are scattered or on a nonuniform grid, use the smoothing fit of
-`convolution_interpolation(points, values)` instead.
+noisy data that are scattered or on a nonuniform grid, use
+`fit_scattered(points, values; mode = :smooth)` instead.
 
 # Returns
 Array of smoothed values, same size and element type as `values`.
@@ -63,9 +63,8 @@ function convolution_smooth(knots::NTuple{N,AbstractVector}, values::AbstractArr
         if n < 2 || !(last(knots[d]) > first(knots[d])) || !is_uniform_grid(knots[d])
             throw(ArgumentError("convolution_smooth: knots must be increasing and " *
                                 "uniformly spaced along dimension $d. For noisy data " *
-                                "that are scattered or on a nonuniform grid, use the " *
-                                "smoothing fit of " *
-                                "convolution_interpolation(points, values)."))
+                                "that are scattered or on a nonuniform grid, use " *
+                                "fit_scattered(points, values; mode = :smooth)."))
         end
         if eqs_d >= n
             throw(ArgumentError("Gaussian stencil half-width ($eqs_d points) exceeds " *

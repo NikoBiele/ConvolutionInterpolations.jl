@@ -195,8 +195,8 @@ end
         xs = vec(jittered_pts(400, 0.35, 29; dims = 1))
         clean1 = g1.(xs)
         noisy1 = clean1 .+ sigma .* stable_randn(39, length(xs))
-        # defaults: :smooth, :b5
-        knots1, gvals1, info1 = fit_scattered(reshape(xs, 1, :), noisy1)
+        # the default kernel of :smooth, :b5
+        knots1, gvals1, info1 = fit_scattered(reshape(xs, 1, :), noisy1; mode = :smooth)
         itp1 = ConvolutionInterpolation(knots1, gvals1; kernel = :b5, bc = :poly)
         ev1 = range(0.1, 0.9, length = 201)
         rms1 = sqrt(mean((itp1(x) - g1(x))^2 for x in ev1))
@@ -208,18 +208,19 @@ end
                                       mode = :smooth)
         @test eltype(gvals32) == Float32
 
-        # defaults: :smooth with kernel :b5 and q = 5, in fit_scattered and the constructor
-        knots6, gvals6, info6 = fit_scattered(pts, noisy)
-        _, gvals7, info7 = fit_scattered(pts, noisy; mode = :smooth, kernel = :b5, q = 5)
-        @test gvals6 == gvals7
-        @test info6 == info7
-        itp6 = interpolate_scattered_fit(pts, noisy)
-        itp7 = ConvolutionInterpolation(knots6, gvals6; kernel = :b5, bc = :poly)
+        # the defaults of :smooth are kernel :b5 and q = 5, and the result carries the
+        # kernel and the boundary condition that the interpolant needs
+        fit6 = fit_scattered(pts, noisy; mode = :smooth)
+        fit7 = fit_scattered(pts, noisy; mode = :smooth, kernel = :b5, q = 5)
+        @test fit6 == fit7
+        @test (fit6.kernel, fit6.bc) == (:b5, :poly)
+        itp6 = interpolate_scattered_fit(pts, noisy; mode = :smooth)
+        itp7 = ConvolutionInterpolation(fit6.knots, fit6.values; kernel = :b5, bc = :poly)
         @test maximum(abs(itp6(x, y) - itp7(x, y)) for x in ev, y in ev) < 1e-12
 
         # a small cap is accepted; whether it warns depends on the fitted smoothing (the
         # noise-free case above warns). The result names what the interpolant needs
-        fit = fit_scattered(pts, noisy; oversample = 0.2)
+        fit = fit_scattered(pts, noisy; mode = :smooth, oversample = 0.2)
         @test keys(fit) == (:knots, :values, :info, :kernel, :bc)
 
         # errors: the removed :lsq mode and invalid smoothing parameters
@@ -280,9 +281,13 @@ end
         # :smooth needs more points than the penalty's null space (5^D with q = 5)
         few = halton_points(2, 25)
         fewv = vec(sum(few; dims = 1))
-        @test_throws ArgumentError fit_scattered(few, fewv)
+        @test_throws ArgumentError fit_scattered(few, fewv; mode = :smooth)
         @test_throws ArgumentError fit_scattered(few, fewv; mode = :smooth, q = 5)
-        @test fit_scattered(few, fewv; mode = :exact)[3] < 1e-8     # :exact still fits them
+        # :exact, the default, still fits them
+        @test fit_scattered(few, fewv).info < 1e-8
+        # and refuses the options of the smoothing fit
+        @test_throws ArgumentError fit_scattered(few, fewv; lambda = 1e-6)
+        @test_throws ArgumentError fit_scattered(few, fewv; bc = :linear)
     end
 
     @testset "duplicates and warnings" begin

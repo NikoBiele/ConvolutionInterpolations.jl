@@ -86,11 +86,13 @@ z_fine = convolution_resample((xs, ys), (range(-1, 1, length = 201), range(0, 2,
 
 # scattered data: a d × n matrix of points, one per column, and a vector of values
 pts = rand(2, 800)
-vals = [sin(3p[1]) * cos(2p[2]) + 0.05 * randn() for p in eachcol(pts)]   # noisy measurements
-fit = convolution_interpolation(pts, vals)                # smoothing fit, smoothing chosen by cross-validation
-fit_x = convolution_interpolation(pts, vals; derivative = (1, 0))        # and its derivative
-knots, grid, info = fit_scattered(pts, vals)              # the fitted grid itself, with the chosen smoothing and estimated noise
-exact = convolution_interpolation(pts, vals; mode = :exact)   # for trusted data: passes through every point
+vals = [sin(3p[1]) * cos(2p[2]) for p in eachcol(pts)]
+fit = fit_scattered(pts, vals)                            # fit a grid that reproduces every value
+itp_s = convolution_interpolation(fit.knots, fit.values; fit.kernel, fit.bc)   # interpolate it with the settings of the fit
+itp_sx = convolution_interpolation(fit.knots, fit.values; fit.kernel, fit.bc, derivative = (1, 0))   # and its derivative
+noisy = vals .+ 0.05 .* randn(800)                        # noisy measurements
+fit_n = fit_scattered(pts, noisy; mode = :smooth)         # smoothing fit, smoothing chosen by cross-validation
+fit_n.info                                                # the chosen smoothing and the estimated noise
 ```
 
 The docstrings (`?convolution_interpolation`, `?fit_scattered`, `?convolution_smooth`, `?convolution_resample`, `?convolution_gaussian`, and `?convolution_gradient` with the other calculus operators) describe every keyword; the [concept pages](https://convinterp.org) show each capability worked through.
@@ -122,7 +124,8 @@ d2 = convolution_interpolation(itp; derivative = (2, 0))  # another derivative o
 
 pts = rand(2, 500)                                        # scattered points, one per column
 w = [SVector(-p[2], p[1]) for p in eachcol(pts)]          # the same vector field at the points
-wtp = convolution_interpolation(pts, w; mode = :exact)    # all components fitted at once
+fit = fit_scattered(pts, w)                               # all components fitted at once
+wtp = convolution_interpolation(fit.knots, fit.values; fit.kernel, fit.bc)   # the interpolant of the fitted grid
 convolution_curl(wtp)(0.4, 0.6)                           # close to 2
 
 ForwardDiff.gradient(p -> itp(p[1], p[2]), [0.3, 0.2])    # the same numbers as grad(0.3, 0.2)
@@ -187,9 +190,10 @@ The default kernel depends on the grid and the dimension. On uniform grids it is
 - **Use a `b` kernel for Hessians and Laplacians**: second derivatives need `:b5` or wider, the `a` kernels stop at the first
 - **Any precision works out of the box**: `Float32` and `BigFloat` interpolants use the exact kernel coefficients rounded to their own precision
 - **Orthogonal grids assumption**: the separable kernel design requires mutually orthogonal grid axes
-- **Use `mode = :exact` for trusted scattered data**: exact fit with derivatives and box integrals
+- **Use `fit_scattered` for scattered data**: an exact fit on a grid, ready for `convolution_interpolation`
+- **Keep the default kernel in `fit_scattered`**: narrow kernels fit scattered data as well as wide ones, faster and more stably
+- **Add `mode = :smooth` for noisy scattered data**: smoothing chosen automatically, with an estimate of the noise level
 - **Add `support = :data` when scattered data leave part of their box empty**: fits only near the data, `NaN` elsewhere
-- **Keep the default smoothing for noisy scattered data**: smoothing chosen automatically, with an estimate of the noise level
 - **Use `convolution_smooth` before interpolating noisy gridded data**: separable Gaussian smoothing with B ≈ 0.1 recommended
 - **Use `convolution_resample` for grid-to-grid operations**: faster than construct + evaluate, exploits separability
 

@@ -10,24 +10,60 @@ solve using the package's polynomial boundary condition (the Vandermonde ghost
 extrapolation of the nonuniform kernels on nonuniform grids), so the solution
 is a completed grid consistent with `bc = :poly`. Because the kernels are
 cardinal on the grid, the fitted interior coefficients are the interpolant's
-values at the interior knots: `fit_scattered` returns exactly the
-`(knots, values)` pair the gridded constructors consume.
+values at the interior knots. The result is therefore ordinary gridded data, and
+`convolution_interpolation` turns it into an interpolant with derivatives and,
+on a uniform grid, integrals.
 
 Two modes:
-- `:smooth` (default) smooths: it minimizes `(1/n)·‖A c − f‖² + lambda·Σ_d ∫|∂_d^q s|²`,
+- `:exact` (default) interpolates: the fit passes through every data point to
+  machine precision, and among the admissible grids the one minimizing a q-th
+  order roughness seminorm is selected. For data that can be trusted: noise is
+  reproduced like the rest of the data, and it is amplified in derivatives.
+- `:smooth` smooths, for noisy data: it minimizes
+  `(1/n)·‖A c − f‖² + lambda·Σ_d ∫|∂_d^q s|²`,
   the mean squared misfit plus `lambda` times the roughness (in coordinates
   normalized to the bounding box, so `lambda` does not depend on the grid or the
   units of each axis). By default `lambda` is chosen by generalized
-  cross-validation, so no smoothing parameter needs to be tuned. For measured
-  data, which usually carry some noise; on noise-free data it approaches
-  interpolation, less accurately than `:exact`. Needs more data points than the
-  penalty's null space has dimensions: `q^D`, i.e. 125 in 3D with the default
-  `q = 5`.
-- `:exact` interpolates: the fit passes through every data point to machine
-  precision, and among the admissible grids the one minimizing a q-th order
-  roughness seminorm is selected. For trusted, noise-free data only: noise is
-  reproduced exactly and amplified between the points, most of all in
-  derivatives.
+  cross-validation, so no smoothing parameter needs to be tuned. On noise-free
+  data it approaches interpolation, less accurately than `:exact`. Needs more
+  data points than the penalty's null space has dimensions: `q^D`, i.e. 125 in 3D
+  with the default `q = 5`.
+
+# Examples
+    # 500 scattered points in 2D, one per column
+    pts = rand(2, 500)
+    # the signal at the points
+    vals = [sin(3p[1]) * cos(2p[2]) for p in eachcol(pts)]
+    # fit a grid that reproduces the data
+    fit = fit_scattered(pts, vals)
+    # interpolate it with the kernel and the boundary condition of the fit
+    itp = convolution_interpolation(fit.knots, fit.values; fit.kernel, fit.bc)
+    # evaluate anywhere inside the data's box
+    itp(0.4, 0.6)
+    # the derivative along the first axis, from the same fit
+    itp_dx = convolution_interpolation(fit.knots, fit.values; fit.kernel, fit.bc,
+                                       derivative = (1, 0))
+
+    # the same signal, measured with noise
+    noisy = vals .+ 0.05 .* randn(500)
+    # the smoothing is chosen automatically
+    fit = fit_scattered(pts, noisy; mode = :smooth)
+    # the smoothing parameter and the estimated noise level
+    fit.info
+
+    # knots that follow the density of the points
+    fit = fit_scattered(pts, vals; grid = :adaptive)
+
+    # a vector field at the points, one static vector per point: a rotation
+    using StaticArrays
+    field = [SVector(p[2], -p[1]) for p in eachcol(pts)]
+    # all components are fitted at once
+    fit = fit_scattered(pts, field)
+    # the interpolant returns a static vector
+    rotation = convolution_interpolation(fit.knots, fit.values; fit.kernel, fit.bc)
+    # the curl of the field, as a function; its exact value here is -2
+    curl = convolution_curl(rotation)
+    curl(0.4, 0.6)
 
 # Arguments
 - `points::AbstractMatrix`: `D x Np` matrix; each column is one data point.
@@ -40,33 +76,28 @@ Two modes:
   iteration.
 
 # Keyword Arguments
-- `kernel::Union{Symbol,NTuple{D,Symbol}}=:auto`: on a uniform grid any kernel
-  with a polynomial boundary-condition table (`:a3`, `:a4`, `:a5`, `:a7`,
-  `:b5`...`:b13`), and for `mode = :exact` also `:a1`. `:a1` has no ghost
-  points and a data point touches only two knots per axis, which keeps the
-  memory of the fit small in many dimensions; its accuracy is that of linear
-  interpolation between the fitted knots, and it needs at least `q + 1` knots
-  per axis. On a nonuniform grid (`grid = :adaptive` or user axes) `:a3`,
-  `:a4` or a `:b` kernel, the kernels that support nonuniform grids (`:a3`,
-  `:a4`, `:b5`, `:b7` and `:b9` are named `:n3`, `:n4`, `:n5`, `:n7` and
-  `:n9` there). `:auto` depends
-  on the mode and the dimension. For `:smooth`, and for `:exact` in 1D, it is
-  `:b5` in 1-3D: the accuracy of a `:b` kernel at a cost that is small once a
-  `:smooth` fit has coarsened to the grid its smoothing needs, and in 1D the
-  fastest and most accurate `:exact` choice. Note this differs from the gridded
-  default (`:b7` for 1-2D): for scattered data the boundary-condition tables
-  cap all b-kernels at degree-7 reproduction, and `:b5`'s shallower ghost
-  extrapolation gives it the lowest roundoff floor under `:cholesky`. For
-  `:exact` on a uniform grid from 2D up the narrow kernels take over, `:a4` in
-  2-3D and `:a3` from 4D: the grid is then mostly gaps between the data points,
-  where the roughness order sets the accuracy and the kernel order hardly
-  matters, so the narrow kernels match the `:b` kernels at two to ten times
-  less factorization time (and `:b5` falls behind them in 3D). For `:smooth` on
-  a uniform grid the cheap kernels take over from 4D: `:a4` for 4-5D and `:a3`
-  above. On nonuniform grids both modes use `:n3` from 4D (closed-form weights,
-  a 4-wide stencil and no per-interval precompute). Interpolate the fitted grid
-  with the fitting kernel.
-- `mode::Symbol=:smooth`: `:smooth` or `:exact` (see above).
+- `kernel::Union{Symbol,NTuple{D,Symbol}}=:auto`: leave it at the default unless
+  you need a derivative that the default kernel does not have; `:b5` is then the
+  usual choice. From 2D up the grid is mostly gaps between the data points, where
+  the roughness order sets the accuracy and the kernel order hardly matters. Unlike
+  on gridded data, a wider kernel therefore gains little; it makes the fit slower
+  and its system ill-conditioned. `:b9` and wider are not recommended, and on
+  nonuniform grids they can be far off between the points. The interpolant must
+  use the kernel of the fit, which the result returns.
+  - `:auto` for `:exact`: `:b5` in 1D, where it is the fastest and most accurate
+    choice; on a uniform grid `:a4` in 2-3D and `:a3` from 4D, on a nonuniform grid
+    `:a3` from 2D.
+  - `:auto` for `:smooth`, which coarsens its grid and so keeps wider kernels cheap:
+    `:b5` in 1-3D; from 4D `:a4` in 4-5D and `:a3` above on a uniform grid, and
+    `:a3` on a nonuniform one.
+  - Uniform grids take every kernel from `:a3` up, and `:exact` also `:a1`. `:a1` has
+    no ghost points and a data point touches only two knots per axis, which keeps the
+    memory of the fit small in many dimensions; its accuracy is that of linear
+    interpolation between the fitted knots, and it needs at least `q + 1` knots per
+    axis.
+  - Nonuniform grids (`grid = :adaptive` or user axes) take `:a3`, `:a4` and the `:b`
+    kernels. `:a3` has no derivatives there, `:a4` the first and `:b5` the first two.
+- `mode::Symbol=:exact`: `:exact` or `:smooth` (see above).
 - `grid::Union{Symbol,Tuple}=:uniform`: the knot axes. `:uniform` is the uniform
   grid over the bounding box. `:adaptive` places the knots of each axis where
   they are needed, blended with the uniform knots by `alpha` and with the ratio
@@ -218,33 +249,38 @@ Two modes:
   cutoff, effective degrees of freedom and estimated noise of the fit.
 
 # Returns
-`(knots, vals, third)`: the tuple of interior knot axes (ranges for a uniform
-grid, vectors otherwise), the array of fitted interior grid values, in the
-element type of the data (static vectors or matrices for such values), and
-- for `:smooth`, `(lambda = λ, noise = σ)`: the smoothing parameter used and
-  the estimated standard deviation of the data about the fit,
-  `√(‖A c − f‖² / (n − edf))` with `edf` the fit's effective degrees of freedom;
-- for `:exact`, `viol`: the final maximum constraint violation, for values with
-  components the largest over the components.
+A named tuple `(; knots, values, info, kernel, bc)`:
+- `knots`: the tuple of interior knot axes, ranges for a uniform grid and vectors
+  otherwise.
+- `values`: the array of fitted interior grid values, in the element type of the
+  data (static vectors or matrices for such values).
+- `info`: for `:exact` the largest misfit at a data point, for values with
+  components the largest over the components. For `:smooth` the named tuple
+  `(lambda, noise)`: the smoothing parameter used and the estimated standard
+  deviation of the data about the fit, `√(‖A c − f‖² / (n − edf))` with `edf` the
+  fit's effective degrees of freedom.
+- `kernel`: the kernel of the fit, as given or as chosen by `:auto`.
+- `bc`: the boundary condition of the fit, `:kernel` on a nonuniform grid.
 
-Construct an interpolant with
-`convolution_interpolation(knots, vals; kernel, bc=:poly, ...)`, or use
-`convolution_interpolation(points, values)` which does this directly.
+Interpolate the grid with
+`convolution_interpolation(fit.knots, fit.values; fit.kernel, fit.bc)`, where
+`derivative` and `extrap` can be added. With another kernel or boundary condition
+the interpolant does not reproduce the fit exactly.
 
 Notes: by default `:exact` solves a sparse SPD system in 1D and 2D (CHOLMOD for
 `Float64`, dense Cholesky otherwise) and a dense system in the data points
 from 3D; see `solver`. Exact interpolation requires distinct data points with
 consistent values. With `:cholesky` and `:qr`, duplicated points with
 conflicting values are resolved in the least-squares sense and reported
-through `viol`. `:dual` cannot solve data with duplicated points: it warns,
-and `viol` shows that the data were not reproduced. `:smooth` always solves in
+through `info`. `:dual` cannot solve data with duplicated points: it warns,
+and `info` shows that the data were not reproduced. `:smooth` always solves in
 `Float64` (its accuracy is limited by the noise) and casts the fitted grid back
 to the element type of the data. On nonuniform grids the kernel weights are
 Float64, as in the nonuniform interpolant itself.
 """
 function fit_scattered(points::AbstractMatrix, values::AbstractVector;
                        kernel::Union{Symbol,Tuple{Vararg{Symbol}}}=:auto,
-                       mode::Symbol=:smooth,
+                       mode::Symbol=:exact,
                        grid::Union{Symbol,Tuple}=:uniform,
                        alpha::Real=1.0, ratio::Real=2.0,
                        gridsize::Union{Symbol,Int,Tuple{Vararg{Int}}}=:auto,
@@ -309,6 +345,11 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
                             "the knot counts are those of the axes."))
     (lambda === :gcv || (lambda isa Real && lambda > 0)) ||
         throw(ArgumentError("lambda must be :gcv or a positive number, got $lambda."))
+    if mode === :exact && (lambda !== :gcv || bc !== :poly)
+        throw(ArgumentError("lambda and bc are options of the smoothing fit; pass " *
+                            "mode = :smooth with them. An exact fit smooths nothing and " *
+                            "always uses bc = :poly."))
+    end
     Np >= D ||
         throw(ArgumentError("points is $(D)x$(Np): fewer points than dimensions. " *
             "Points are COLUMNS (D x Np); for 1D scattered data use " *

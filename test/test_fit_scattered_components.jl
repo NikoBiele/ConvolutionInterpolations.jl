@@ -119,9 +119,8 @@ end
                 "reproduced")
         pts = halton_points(2, 400)
         vals = fitc_values(pts)
-        # the smoothing fit is the default mode of both functions
-        @test_throws ArgumentError fit_scattered(pts, vals)
-        @test_throws ArgumentError interpolate_scattered_fit(pts, vals)
+        # the smoothing is chosen for one data vector
+        @test_throws ArgumentError fit_scattered(pts, vals; mode = :smooth)
         @test_throws ArgumentError fit_scattered(pts, vals; mode = :smooth,
                                                  grid = :adaptive)
         # vectors that are not static arrays

@@ -240,8 +240,11 @@ Two modes:
   data points, which can happen where the density of the data changes
   abruptly; a wide margin brings back unknowns that no data hold, and with
   them the loss of accuracy.
-- `W::Real=1e6` (`:exact` with `:cholesky` or `:qr`): augmented-Lagrangian
-  penalty weight.
+- `weight::Real=1e6` (`:exact` with `:cholesky` or `:qr`): the weight of the data
+  against the roughness in each iteration of the solver (the penalty parameter of
+  an augmented Lagrangian). It sets how fast the iteration reaches the data, not how
+  closely the fit follows them: a larger weight needs fewer iterations, but makes
+  the system of `:cholesky` more ill-conditioned. It rarely needs changing.
 - `iters::Int=20`, `tol::Real=1e-11` (`:exact` with `:cholesky` or `:qr`):
   multiplier iteration controls; convergence typically takes 1-2 iterations.
   `:dual` solves directly and does not iterate.
@@ -291,7 +294,7 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
                        bc::Union{Symbol,Tuple}=:poly,
                        solver::Symbol=:auto,
                        support::Symbol=:box, margin::Real=1.5,
-                       W::Real=1e6, iters::Int=20, tol::Real=1e-11,
+                       weight::Real=1e6, iters::Int=20, tol::Real=1e-11,
                        verbose::Bool=false)
 
     solver in (:auto, :cholesky, :qr, :dual) ||
@@ -299,6 +302,7 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
     support in (:box, :data) ||
         throw(ArgumentError("support must be :box or :data, got $support."))
     margin > 0 || throw(ArgumentError("margin must be positive, got $margin."))
+    weight > 0 || throw(ArgumentError("weight must be positive, got $weight."))
     if support === :data
         # the support is a fit on a subset of the knots of a uniform grid, which only the
         # sparse :cholesky solver can leave out
@@ -395,7 +399,7 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
                             "each component on its own."))
     end
     # Solve eltype: Float16/Float32 are promoted to Float64 internally: the
-    # penalty-weighted system spans ~W in scale, which single precision cannot
+    # weighted system spans about `weight` in scale, which single precision cannot
     # factor reliably (and the result's accuracy is data-limited anyway).
     # The fitted grid is cast back to F. BigFloat and friends solve natively
     # via the dense generic path (:exact; :smooth always solves in Float64).
@@ -521,7 +525,7 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
     if grid === :adaptive && !_is_nonuniform_fit(axes, F)
         # evenly spaced points, or alpha = 0: the adaptive knots came out uniform, and the
         # fit is the one on that uniform grid
-        return fit_scattered(points, values; kernel, mode, grid = axes, q, solver, W,
+        return fit_scattered(points, values; kernel, mode, grid = axes, q, solver, weight,
                              iters, tol, verbose)
     end
 
@@ -568,17 +572,17 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
         if support === :data
             # the knots near the data as the only unknowns (fit_support.jl)
             cs, viols = _scattered_exact_support(pts, fs, kernels, axes, qv, margin,
-                                                 Fs(W), iters, Fs(tol), verbose)
+                                                 Fs(weight), iters, Fs(tol), verbose)
         else
-            cs, viols = _scattered_exact_cholesky(pts, fs, kernels, axes, qv, Fs(W),
+            cs, viols = _scattered_exact_cholesky(pts, fs, kernels, axes, qv, Fs(weight),
                                                   iters, Fs(tol), verbose)
         end
     else
         # solver = :qr: the stacked least-squares system on the interior unknowns, with
         # the same seminorm
         A_eff, R_eff = _scattered_operators(pts, kernels, axes, qv; isotropic = true)
-        cs, viols = _scattered_auglag(A_eff, fs, R_eff, Fs(W), iters, Fs(tol), verbose,
-                                      Val(:qr))
+        cs, viols = _scattered_auglag(A_eff, fs, R_eff, Fs(weight), iters, Fs(tol),
+                                      verbose, Val(:qr))
     end
 
     # every data vector is held to its own magnitude

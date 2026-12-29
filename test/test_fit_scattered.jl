@@ -308,6 +308,9 @@ end
         # and refuses the options of the smoothing fit
         @test_throws ArgumentError fit_scattered(few, fewv; lambda = 1e-6)
         @test_throws ArgumentError fit_scattered(few, fewv; bc = :linear)
+        # the weight of the data must be positive; another one gives the same fit
+        @test_throws ArgumentError fit_scattered(few, fewv; weight = 0.0)
+        @test fit_scattered(few, fewv; weight = 1e5).info < 1e-8
     end
 
     @testset "duplicates and warnings" begin

@@ -6,9 +6,9 @@ Convolution interpolation on uniform and nonuniform grids. On uniform axes the k
 weights are computed exactly from each kernel's polynomial pieces (see `_column_rows`), so
 evaluation is exact to rounding for every kernel, derivative and integral order, and
 independent of the grid size. On nonuniform axes the cell is found by a binary search in the
-knots; the weights of `:n4`, `:n5`, `:n7`, `:n9`, `:b11` and `:b13` come from per-interval
-polynomial tables computed at construction (see `precompute_nonuniform_b_all`), and `:n3`,
-`:a0` and `:a1` adapt their weights to the local spacing at evaluation.
+knots; the weights of `:n4`, `:n5`, `:n7`, `:n9`, `:c7`, `:c9`, `:b11` and `:b13` come from
+per-interval polynomial tables computed at construction (see `precompute_nonuniform_b_all`),
+and `:n3`, `:a0` and `:a1` adapt their weights to the local spacing at evaluation.
 
 # Type Parameters
 - `T`: Scalar type of the coordinates (knots, grid spacing, query points). For scalar data
@@ -56,9 +56,9 @@ polynomial tables computed at construction (see `precompute_nonuniform_b_all`), 
   entry `mask` holds one array per combination of powers of the positions within the cell,
   with the element type of the coefficients (see `_build_region_tails`)
 - `nonuniform::NU`: Per axis, `nothing` on a uniform grid; on a grid with a nonuniform axis
-  the per-interval weight tables of `:n4`, `:n5`, `:n7`, `:n9`, `:b11` or `:b13`
-  (`Vector{Matrix{T}}`), or `Val(:nonuniform)` for a kernel whose weights are computed from
-  the local spacing at evaluation (`:n3`, `:a0`, `:a1`)
+  the per-interval weight tables of `:n4`, `:n5`, `:n7`, `:n9`, `:c7`, `:c9`, `:b11` or
+  `:b13` (`Vector{Matrix{T}}`), or `Val(:nonuniform)` for a kernel whose weights are
+  computed from the local spacing at evaluation (`:n3`, `:a0`, `:a1`)
 - `period::NTuple{N,Int}`: Period of each dimension in grid spacings: the data width,
   `domain_size[d] - 1`, unless a shorter period was given. Read by the periodic boundary
   condition and by periodic extrapolation; on a nonuniform dimension it is always the data

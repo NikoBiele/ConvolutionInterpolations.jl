@@ -35,9 +35,10 @@ extrapolate, build an interpolant with `convolution_interpolation` instead.
 
 # Axes with few points
 The high-order boundary values need a minimum number of points along an axis: with the
-default `bc = :detect`, 5 for `:a3` to `:a7`, 7 for `:b5` and 9 for `:b7` to `:b13`, and one
-fewer with `bc = :poly`. An axis with fewer points is resampled without an error, with
-linear boundary values at its ends: exact for a straight line, less accurate otherwise.
+default `bc = :detect`, 5 for `:a3` to `:a7`, 7 for `:b5`, 9 for `:b7` to `:b13` and `:c7`,
+and 11 for `:c9`, and one fewer with `bc = :poly`. An axis with fewer points is resampled
+without an error, with linear boundary values at its ends: exact for a straight line, less
+accurate otherwise.
 
 # Returns
 The array of resampled values, with `size(result, d) == length(knots_out[d])`.
@@ -106,7 +107,8 @@ function convolution_resample(knots_in::NTuple{N,AbstractVector},
         if !haskey(_max_derivative_uniform, k)
             throw(ArgumentError("convolution_resample does not support kernel :$k " *
                                 "(dimension $d). Use a kernel of uniform grids: :a0, " *
-                                ":a1, :a3, :a4, :a5, :a7, :b5, :b7, :b9, :b11 or :b13."))
+                                ":a1, :a3, :a4, :a5, :a7, :b5, :b7, :b9, :b11, :b13, " *
+                                ":c7 or :c9."))
         end
         if derivatives_tuple[d] < 0
             throw(ArgumentError("convolution_resample does not support antiderivatives " *

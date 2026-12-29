@@ -20,15 +20,20 @@ handling.
   - `a`-series: `:a0` (nearest), `:a1` (linear), `:a3` (cubic), `:a4` (cubic, 4th order),
     `:a5` (quintic), `:a7` (septic)
   - `b`-series: `:b5`, `:b7`, `:b9`, `:b11`, `:b13`
+  - `c`-series: `:c7` (septic, 8th order), `:c9` (nonic, 10th order). They have the same
+    order and the same number of continuous derivatives on every grid, four for `:c7` and
+    five for `:c9`.
   - `:n3`, `:n4`, `:n5`, `:n7`, `:n9`: the forms of `:a3`, `:a4`, `:b5`, `:b7` and `:b9` on
     a nonuniform grid, with weights in closed form that follow the local spacing. The two
     names of a kernel are interchangeable: the grid picks the form, whichever name is
     given. A grid with a nonuniform axis takes these forms on every axis.
   Every kernel works on a nonuniform grid except `:a5` and `:a7`, which raise an error
-  there. The interpolant is then C¹ with `:a3` and `:a4`, C² with `:b5`, C³ with `:b7` and
-  C⁴ with `:b9`. The weights of `:b11` and `:b13` are projected onto each interval, which
-  makes them slower to construct, and their derivatives jump at the knots, by about as much
-  as the error of the derivative itself.
+  there. The interpolant is then C¹ with `:a3` and `:a4`, C² with `:b5`, C³ with `:b7`, C⁴
+  with `:b9` and `:c7` and C⁵ with `:c9`. On fine nonuniform grids `:b7` and `:b9` usually
+  give more accurate values than `:c7` and `:c9`, which are smoother. The weights of `:b11`
+  and `:b13` are projected onto each interval, which makes them slower to construct, and
+  their derivatives jump at the knots, by about as much as the error of the derivative
+  itself.
 - `fast::Bool=true`: Store the integral tails of antiderivatives at construction, so that
   every evaluation stays O(1). With `fast=false`, antiderivatives are summed over all
   coefficients at every evaluation (O(data) per evaluation, no stored tails), which avoids
@@ -67,20 +72,21 @@ handling.
   dimensions or one per dimension, up to each kernel's limit on the grid of that axis (the
   kernel tables in the README): on a uniform grid 1 for the `a` kernels, 3 for `:b5` and 5
   for `:b7`-`:b13`; on a nonuniform grid none for `:a3`, 1 for `:a4`, and 2, 3, 4, 5 and 7
-  for `:b5`-`:b13`. As a rule, derivative `k` of a kernel of order `n` converges at order
-  `n - k`. On a uniform grid `n` is 6 for `:b5`, whose limit is its last continuous
-  derivative, and 7 for `:b7`-`:b13`, where orders above 5 are excluded as
-  sub-second-order. On a nonuniform grid a `b` kernel of degree `p` has order `p + 1`. The
-  limits of `:a4` to `:b9` are their last continuous derivatives there. The derivatives of
-  `:b11` and `:b13` jump at the knots, and their limits leave out the orders that first get
-  worse as a coarse grid is refined. The highest orders need fine grids to reach the rule,
-  and converge more slowly on coarser ones. Rounding in the data is amplified by `h^-k`
-  on every grid, so high orders on fine grids need `BigFloat` data. `derivative=-m`
-  evaluates the m-fold antiderivative, anchored at zero (with its first `m - 1` derivatives)
-  at the leftmost interior knot of each integrated axis, on uniform grids only, up to order
-  2 for `:a0`/`:a1`, 4 for the other `a`-series kernels, 6 for `:b5` and 8 for `:b7`-`:b13`.
-  Orders may be mixed per dimension, e.g. `(-2, 0)` or `(-1, 1)`, with or without stored
-  tails (see `fast`).
+  for `:b5`-`:b13`; on every grid 4 for `:c7` and 5 for `:c9`. As a rule, derivative `k` of
+  a kernel of order `n` converges at order `n - k`. On a uniform grid `n` is 6 for `:b5`,
+  whose limit is its last continuous derivative, and 7 for `:b7`-`:b13`, where orders above
+  5 are excluded as sub-second-order. On a nonuniform grid a `b` kernel of degree `p` has
+  order `p + 1`. The limits of `:a4` to `:b9` are their last continuous derivatives there.
+  The derivatives of `:b11` and `:b13` jump at the knots, and their limits leave out the
+  orders that first get worse as a coarse grid is refined. On every grid `n` is 8 for `:c7`
+  and 10 for `:c9`, and their limits are their last continuous derivatives. The highest
+  orders need fine grids to reach the rule, and converge more slowly on coarser ones.
+  Rounding in the data is amplified by `h^-k` on every grid, so high orders on fine grids
+  need `BigFloat` data. `derivative=-m` evaluates the m-fold antiderivative, anchored at
+  zero (with its first `m - 1` derivatives) at the leftmost interior knot of each integrated
+  axis, on uniform grids only, up to order 2 for `:a0`/`:a1`, 4 for the other `a`-series
+  kernels, 6 for `:b5`, 8 for `:b7`-`:b13` and `:c7`, and 10 for `:c9`. Orders may be mixed
+  per dimension, e.g. `(-2, 0)` or `(-1, 1)`, with or without stored tails (see `fast`).
 - `lazy::Union{Nothing,Bool}=nothing`: When `true`, skip ghost point expansion at
   construction time. Ghost values are computed on the fly only when evaluating near
   boundaries, with exactly the values eager expansion would store, saving memory and
@@ -304,7 +310,9 @@ const minimum_polynomial_bc_points = Dict(
     :b7 => 8,
     :b9 => 8,
     :b11 => 8,
-    :b13 => 8
+    :b13 => 8,
+    :c7 => 8,
+    :c9 => 10
 )
 
 function _extrap_type(s::AbstractExtrapolation)

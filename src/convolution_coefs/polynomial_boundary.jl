@@ -40,7 +40,7 @@ the data where a ghost value is computed, so the same matrices serve every preci
 `BigFloat` included.
 """
 const GHOST_MATRICES = Dict{Int,Matrix{Int}}(
-    width => _ghost_matrix(width, 9) for width in (2, 3, 4, 6, 8, 9))
+    width => _ghost_matrix(width, 9) for width in (2, 3, 4, 6, 8, 9, 10, 11))
 
 # The rules of `bc = :linear` and `bc = :quadratic`, the same for every kernel
 const LINEAR_GHOST_MATRIX = GHOST_MATRICES[2]
@@ -59,6 +59,8 @@ How many data values the polynomial ghost rule of each kernel reads, on a unifor
   vanish faster than the error of the kernel itself, so that the error at the boundary
   approaches that of the interior as the grid is refined.
 
+Wider rules amplify noise in the data more.
+
 See also: `get_polynomial_ghost_coeffs`, `detect_ghost_matrix`.
 """
 const GHOST_WIDTHS = Dict{Symbol,@NamedTuple{narrow::Int, wide::Int}}(
@@ -70,7 +72,9 @@ const GHOST_WIDTHS = Dict{Symbol,@NamedTuple{narrow::Int, wide::Int}}(
     :b7  => (narrow = 8, wide = 9),
     :b9  => (narrow = 8, wide = 9),
     :b11 => (narrow = 8, wide = 9),
-    :b13 => (narrow = 8, wide = 9))
+    :b13 => (narrow = 8, wide = 9),
+    :c7  => (narrow = 8, wide = 9),
+    :c9  => (narrow = 10, wide = 11))
 
 # The matrix of `bc = :poly` for every kernel that has one
 const POLYNOMIAL_GHOST_COEFFS = Dict{Symbol,Matrix{Int}}(

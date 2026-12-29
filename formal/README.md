@@ -4,7 +4,7 @@ This folder contains [Lean](https://lean-lang.org) proofs about the convolution 
 
 ## What is proved
 
-For each of the kernels `:a1`, `:a3`, `:a4`, `:a5`, `:a7`, `:b5`, `:b7`, `:b9`, `:b11` and `:b13` on a uniform grid:
+For each of the kernels `:a1`, `:a3`, `:a4`, `:a5`, `:a7`, `:b5`, `:b7`, `:b9`, `:b11`, `:b13`, `:c7` and `:c9` on a uniform grid:
 
 - **Cardinality:** the kernel is one at zero and zero at every other integer, so the interpolant passes through the data.
 - **Continuity:** the number of continuous derivatives, and that the next derivative is not continuous.

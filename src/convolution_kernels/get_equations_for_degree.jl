@@ -30,6 +30,8 @@ Supported degrees are:
     :b9 => 7,
     :b11 => 8,
     :b13 => 9,
+    :c7 => 5,
+    :c9 => 6,
 corresponding to nearest neighbor, linear, cubic, quintic, septic,
 nonic, and higher-order kernels.
 

@@ -12,7 +12,7 @@ using ConvolutionInterpolations
 
 # The kernels covered by the proofs. :a0 is left out: its piece breaks at 1/2, not at an
 # integer, so the statements about the other kernels do not apply to it.
-const LEAN_KERNELS = [:a1, :a3, :a4, :a5, :a7, :b5, :b7, :b9, :b11, :b13]
+const LEAN_KERNELS = [:a1, :a3, :a4, :a5, :a7, :b5, :b7, :b9, :b11, :b13, :c7, :c9]
 
 const LEAN_FOLDER = joinpath(@__DIR__, "..", "formal", "ConvolutionKernels", "Coefficients")
 

@@ -20,6 +20,10 @@
 # equals :b5, while :n7 and :n9 differ from :b7 and :b9, which reproduce polynomials to a
 # lower degree.
 #
+# :c7 and :c9 start from the difference formulas of :n7 and :n9 and add multiples of the
+# divided difference on the same knots, which makes derivative m + 1 continuous as well (see
+# nonuniform_smoothing.jl). On a uniform grid they equal the uniform kernels :c7 and :c9.
+#
 # Derivatives are held as Taylor coefficients throughout: derivative k divided by k!.
 
 # The multiples of the divided differences of :n5, for distances in units of the local
@@ -32,10 +36,10 @@ const N5_HALF_CURVATURE_CENTRAL = 91//8
 
 # The kernels of nonuniform grids whose weights are tabulated per interval. :a4, :b5, :b7
 # and :b9 have become :n4, :n5, :n7 and :n9 before this is asked (`_kernels_for_grid`)
-const TABLE_KERNELS = (:n4, :n5, :n7, :n9, :b11, :b13)
+const TABLE_KERNELS = (:n4, :n5, :n7, :n9, :c7, :c9, :b11, :b13)
 
 # The number of derivatives given at the knots, for the kernels with closed-form tables
-const KNOT_DERIVATIVES = Dict(:n4 => 1, :n5 => 2, :n7 => 3, :n9 => 4)
+const KNOT_DERIVATIVES = Dict(:n4 => 1, :n5 => 2, :n7 => 3, :n9 => 4, :c7 => 3, :c9 => 4)
 
 # The middle of an interval, as a position s in [0, 1] within it
 const INTERVAL_MIDDLE = 1//2
@@ -48,6 +52,8 @@ const INTERVAL_MIDDLE = 1//2
 @inline _table_origin(::Val{:n5}) = INTERVAL_MIDDLE
 @inline _table_origin(::Val{:n7}) = INTERVAL_MIDDLE
 @inline _table_origin(::Val{:n9}) = INTERVAL_MIDDLE
+@inline _table_origin(::Val{:c7}) = INTERVAL_MIDDLE
+@inline _table_origin(::Val{:c9}) = INTERVAL_MIDDLE
 @inline _table_origin(::Val{:b11}) = 0//1
 @inline _table_origin(::Val{:b13}) = 0//1
 
@@ -97,19 +103,21 @@ _knot_weight_type(::Type{T}) where {T<:AbstractFloat} = T
 # knots: the distances of the 2M - 1 knots around it, in units of the local spacing
 # `spacing[]`, and their inverses; the weights of these knots in the Taylor coefficients at
 # the knot, in the same units, one row per coefficient 1 to m and one column per knot; and
-# `series`, which holds a polynomial during the computation
+# `series` and `inner`, which hold polynomials during the computation, `inner` only for the
+# smoothing of :c7 and :c9 (`_add_smoothing!`)
 struct KnotWeights{W<:AbstractFloat}
     distances::Vector{W}
     inverses::Vector{W}
     taylor::Matrix{W}
     series::Vector{W}
+    inner::Vector{W}
     spacing::Base.RefValue{W}
 end
 
 function KnotWeights{W}(M::Int, m::Int) where {W}
     n = 2 * M - 1
     return KnotWeights{W}(zeros(W, n), zeros(W, n), zeros(W, m, n), zeros(W, m),
-                          Ref(one(W)))
+                          zeros(W, m + 2), Ref(one(W)))
 end
 
 # Distance from knot `i` of an axis to knot `idx`, in the type W. Indices below 1 and above
@@ -227,6 +235,9 @@ function _knot_weights!(weights::KnotWeights{W}, knots::AbstractVector, i::Int,
     else
         # on every knot of the work arrays
         _add_difference_formulas!(weights, center - 1, Val(m))
+        if kernel === :c7 || kernel === :c9
+            _add_smoothing!(weights, Val(m))
+        end
     end
     return weights
 end

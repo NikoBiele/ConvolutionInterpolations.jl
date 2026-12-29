@@ -24,7 +24,8 @@
     nonuniform_b_params(degree::Symbol) -> (M_eqs, p_deg)
 
 Return the parameters of a kernel that takes per-interval weight tables on a nonuniform
-grid, a b-series kernel or one of the closed-form kernels `:n4`, `:n5`, `:n7` and `:n9`:
+grid, a b-series kernel or one of the closed-form kernels `:n4`, `:n5`, `:n7`, `:n9`, `:c7`
+and `:c9`:
 - `M_eqs`: number of piecewise pieces (= support radius)
 - `p_deg`: polynomial degree of the kernel
 """
@@ -33,6 +34,8 @@ function nonuniform_b_params(degree::Symbol)
     degree == :n5  && return (5,  5)
     degree == :n7  && return (5,  7)
     degree == :n9  && return (6,  9)
+    degree == :c7  && return (5,  7)
+    degree == :c9  && return (6,  9)
     degree == :b11 && return (8, 11)
     degree == :b13 && return (9, 13)
     error("nonuniform_b_params: unsupported kernel $degree")

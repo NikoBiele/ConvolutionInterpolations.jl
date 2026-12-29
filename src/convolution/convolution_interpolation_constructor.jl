@@ -8,10 +8,10 @@ lower-level constructor — most users should prefer `convolution_interpolation`
 this with extrapolation handling and the default choices of kernel and mode.
 
 On a uniform grid every kernel, derivative and antiderivative order is available. On a grid
-with a nonuniform axis `:a4` and the `b` kernels, whose weights are tabulated for the knots
-at construction, can be combined freely across the axes, while `:a0`, `:a1` and `:a3` must
-be used on every axis; `:a5`, `:a7`, antiderivatives and lazy ghosts are not available
-there.
+with a nonuniform axis `:a4` and the `b` and `c` kernels, whose weights are tabulated for
+the knots at construction, can be combined freely across the axes, while `:a0`, `:a1` and
+`:a3` must be used on every axis; `:a5`, `:a7`, antiderivatives and lazy ghosts are not
+available there.
 
 # Arguments
 - `knots`: Vector or range (1D) or tuple of vectors/ranges (N-D) of grid coordinates.
@@ -27,6 +27,8 @@ there.
   - `a`-series: `:a0` (nearest), `:a1` (linear), `:a3` (cubic), `:a4` (cubic, 4th order),
     `:a5` (quintic), `:a7` (septic)
   - `b`-series: `:b5`, `:b7`, `:b9`, `:b11`, `:b13`
+  - `c`-series: `:c7` (septic, 8th order), `:c9` (nonic, 10th order), with the same order
+    and smoothness on every grid
   - `:n3`, `:n4`, `:n5`, `:n7`, `:n9`: the forms of `:a3`, `:a4`, `:b5`, `:b7` and `:b9` on
     a grid with a nonuniform axis; the grid picks the form, whichever name is given
 - `bc=nothing`: Boundary condition for the ghost values at the domain edges: `:detect`,
@@ -47,9 +49,10 @@ there.
   `:b5` and 5 for `:b7`–`:b13` (see `convolution_interpolation` for the reasons, and the
   README kernel tables). On a nonuniform axis `:a3` supports none, `:a4` the first, and
   `:b5`, `:b7`, `:b9`, `:b11` and `:b13` up to 2, 3, 4, 5 and 7; those of `:b11` and `:b13`
-  jump at the knots there. `derivative=-m` evaluates the m-fold antiderivative, anchored
-  at zero at the leftmost interior knot, up to order 2 for `:a0`/`:a1`, 4 for the other
-  `a`-series kernels, 6 for `:b5` and 8 for `:b7`–`:b13`. Orders may be mixed per dimension,
+  jump at the knots there. On every grid the limit is 4 for `:c7` and 5 for `:c9`.
+  `derivative=-m` evaluates the m-fold antiderivative, anchored at zero at the leftmost
+  interior knot, up to order 2 for `:a0`/`:a1`, 4 for the other `a`-series kernels, 6 for
+  `:b5`, 8 for `:b7`–`:b13` and `:c7`, and 10 for `:c9`. Orders may be mixed per dimension,
   e.g. `(-2, 0)` or `(-1, 1)`.
 - `lazy::Union{Nothing,Bool}=nothing`: When `true`, skip ghost point expansion at
   construction time. The raw values are stored directly and ghost points are computed on the
@@ -152,7 +155,7 @@ function ConvolutionInterpolation(knots::Union{AbstractVector,NTuple{N,AbstractV
             throw(ArgumentError("Nonuniform interpolation requires all kernels in all " *
                                 "dimensions to be either:\n" *
                                 "          - all from :a4 (:n4), :b5 (:n5), " *
-                                ":b7 (:n7), :b9 (:n9), :b11 and :b13,\n" *
+                                ":b7 (:n7), :b9 (:n9), :b11, :b13, :c7 and :c9,\n" *
                                 "          - all :a3 (:n3) kernels,\n" *
                                 "          - all :a0 kernels or\n" *
                                 "          - all :a1 kernels.\n" *
@@ -601,7 +604,7 @@ end
 
 @generated function _build_kernel_sym(::Val{KS}, ::Val{DV}) where {KS, DV}
     N = length(KS)
-    high = any(k -> k in (:a3,:a4,:a5,:a7,:b5,:b7,:b9,:b11,:b13), KS)
+    high = any(k -> k in (:a3, :a4, :a5, :a7, :b5, :b7, :b9, :b11, :b13, :c7, :c9), KS)
     low  = any(k -> k in (:a0,:a1), KS)
     keq  = allequal(KS)
     deq  = allequal(DV)

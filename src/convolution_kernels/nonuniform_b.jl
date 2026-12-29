@@ -310,9 +310,9 @@ end
 
 The weight tables of a `b` kernel, or of `:n4` or `:n5`, on a uniform axis of a grid with a
 nonuniform axis, in the layout of `precompute_nonuniform_b_all`: one row per stencil node,
-one column per power of the position s in [0, 1] within the interval. On such an axis `:n4`
-is `:a4` and `:n5` is `:b5`. `:n7` and `:n9` are not `:b7` and `:b9` there and take the
-tables of `precompute_nonuniform_b_all` instead (see `_has_uniform_tables`).
+one column per power of the position within the interval, measured from `_table_origin`. On
+such an axis `:n4` is `:a4` and `:n5` is `:b5`. `:n7` and `:n9` are not `:b7` and `:b9` there
+and take the tables of `precompute_nonuniform_b_all` instead (see `_has_uniform_tables`).
 
 On a uniform axis the stencil nodes of every interval lie at the integer distances
 1 - M_eqs, ..., M_eqs from its left knot, whatever the rounding of the knots. The weight of
@@ -330,12 +330,13 @@ function precompute_uniform_b_all(knots::AbstractVector{T}, degree::Symbol,
     M_eqs, p_deg = nonuniform_b_params(degree)
     n_stencil = 2 * M_eqs
     columns = _column_polynomials_exact(_uniform_form(degree), derivative)
+    origin = _table_origin(Val(degree))
 
     # a derivative lowers the degree, so the columns of the highest powers stay zero
     table = zeros(T, n_stencil, p_deg + 1)
     for j in 1:n_stencil
         # node j is at distance j - M_eqs, and column c holds the offset c - 1 - M_eqs
-        column = columns[n_stencil + 1 - j]
+        column = _shift_polynomial(columns[n_stencil + 1 - j], origin, 1)
         for m in eachindex(column)
             table[j, m] = T(column[m])
         end

@@ -37,16 +37,18 @@
 @inline _nb_n_stencil(::Val{:b13}) = Val(18)
 
 """
-    _nb_dim(knots_expanded, weight_coeffs, M_eqs, x_val, ::Val{NS})
+    _nb_dim(knots_expanded, weight_coeffs, M_eqs, x_val, origin, ::Val{NS})
 
-Interval and stencil weights of a nonuniform b kernel along one axis. Returns `(i, w, h0)`:
-the interval index in the expanded knots, the `NS` stencil weights (coefficients
-`i − M_eqs + 1` … `i + M_eqs`) by Horner's scheme from the per-interval polynomial table
-`weight_coeffs[k]` of the original interval `k = i − M_eqs`, and the interval's spacing.
+Interval and stencil weights of a kernel with weight tables along one axis. Returns
+`(i, w, h0)`: the interval index in the expanded knots, the `NS` stencil weights
+(coefficients `i − M_eqs + 1` … `i + M_eqs`) by Horner's scheme from the per-interval
+polynomial table `weight_coeffs[k]` of the original interval `k = i − M_eqs`, and the
+interval's spacing. The powers in the table are measured from the position `origin` within
+the interval (see `_table_origin`).
 """
 @inline function _nb_dim(knots_expanded::AbstractVector{T},
                           weight_coeffs::Vector{<:AbstractMatrix{<:AbstractFloat}},
-                          M_eqs::Int, x_val::Number,
+                          M_eqs::Int, x_val::Number, origin::T,
                           ::Val{NS}) where {T, NS}
     n_exp = length(knots_expanded)
     i = searchsortedlast(knots_expanded, x_val)
@@ -55,9 +57,9 @@ the interval index in the expanded knots, the `NS` stencil weights (coefficients
     # Interval index in the original grid (1-based)
     k = i - M_eqs
 
-    # Normalized coordinate s ∈ [0, 1]
+    # Position within the interval, in [0, 1], measured from the origin of the table
     h0 = knots_expanded[i+1] - knots_expanded[i]
-    s = (T(x_val) - knots_expanded[i]) / h0
+    s = (T(x_val) - knots_expanded[i]) / h0 - origin
 
     # Evaluate weights via Horner — ntuple with compile-time size
     coeffs = weight_coeffs[k]
@@ -117,7 +119,8 @@ end
 @inline function _axis_stencil(tables::Vector{<:AbstractMatrix}, ::Val{kernel}, ::Val{DO},
                                knots::AbstractVector{T}, h::T, eqs::Int,
                                x::T) where {kernel,DO,T}
-    i, w, h0 = _nb_dim(knots, tables, eqs, x, _nb_n_stencil(Val(kernel)))
+    origin = T(_table_origin(Val(kernel)))
+    i, w, h0 = _nb_dim(knots, tables, eqs, x, origin, _nb_n_stencil(Val(kernel)))
     return i - eqs, T.(w), (one(T) / h0)^DO
 end
 

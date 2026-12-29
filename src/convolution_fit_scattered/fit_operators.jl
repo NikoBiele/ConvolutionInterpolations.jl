@@ -120,10 +120,12 @@ function _nu_axis(kernel::Symbol, ax::AbstractVector, ::Type{F}) where {F}
         end
         Gl = F.(nonuniform_b_ghost_coefficients(ax, M, p, :left))
         Gr = F.(nonuniform_b_ghost_coefficients(ax, M, p, :right))
+        # where the powers in the tables are measured from
+        origin = F(_table_origin(Val(kernel)))
         eval = function (x)
-            # interval in the interior axis
+            # interval in the interior axis, and the position within it
             k  = clamp(searchsortedlast(ax, x), 1, n_int - 1)
-            s  = (x - ax[k]) / (ax[k + 1] - ax[k])
+            s  = (x - ax[k]) / (ax[k + 1] - ax[k]) - origin
             coeffs = weights[k]
             n_poly = size(coeffs, 2)
             w = Vector{F}(undef, 2M)

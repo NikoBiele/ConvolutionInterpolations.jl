@@ -103,6 +103,17 @@ end
         end
     end
 
+    @testset "rounding" begin
+        println("    - Float64 against BigFloat on the same knots and values...")
+        points = range(-1, 1, length = 1001)
+        for (kernel, _, _) in kernels, axis in knot_weight_axes(320)
+            values = knot_weight_runge.(axis)
+            itp = convolution_interpolation(axis, values; kernel = kernel)
+            reference = convolution_interpolation(big.(axis), big.(values); kernel = kernel)
+            @test maximum(abs(itp(t) - reference(big(t))) for t in points) < 3e-15
+        end
+    end
+
     @testset "convergence" begin
         println("    - the order on the Runge function over two doublings...")
         points = range(-1, 1, length = 2001)

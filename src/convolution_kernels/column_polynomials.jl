@@ -31,7 +31,8 @@ _poly_integrate(p::Vector{Rational{BigInt}}) =
     vcat(zero(Rational{BigInt}), [p[k] / k for k in eachindex(p)])
 
 # Coefficients in t of p(a + σ t)
-function _shift_polynomial(p::Vector{Rational{BigInt}}, a::Integer, σ::Integer)
+function _shift_polynomial(p::Vector{Rational{BigInt}}, a::Union{Integer,Rational},
+                           σ::Integer)
     n = length(p)
     q = zeros(Rational{BigInt}, n)
     for i in 0:n-1, k in 0:i

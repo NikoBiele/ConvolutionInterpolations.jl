@@ -37,15 +37,32 @@ const TABLE_KERNELS = (:n4, :n5, :n7, :n9, :b11, :b13)
 # The number of derivatives given at the knots, for the kernels with closed-form tables
 const KNOT_DERIVATIVES = Dict(:n4 => 1, :n5 => 2, :n7 => 3, :n9 => 4)
 
+# The middle of an interval, as a position s in [0, 1] within it
+const INTERVAL_MIDDLE = 1//2
+
+# The position s in [0, 1] within an interval that the powers in its weight table are
+# measured from. The closed-form tables hold powers of s - 1/2: in powers of s their
+# coefficients are large and nearly cancel towards s = 1, up to 540 for :n9, and the
+# digits lost there would show in the interpolant.
+@inline _table_origin(::Val{:n4}) = INTERVAL_MIDDLE
+@inline _table_origin(::Val{:n5}) = INTERVAL_MIDDLE
+@inline _table_origin(::Val{:n7}) = INTERVAL_MIDDLE
+@inline _table_origin(::Val{:n9}) = INTERVAL_MIDDLE
+@inline _table_origin(::Val{:b11}) = 0//1
+@inline _table_origin(::Val{:b13}) = 0//1
+
 """
-    _hermite_matrix(m) -> Matrix{Int}
+    _hermite_matrix(m) -> Matrix{Rational{Int}}
 
 The matrix that turns the Taylor coefficients 0 to `m` at s = 0, followed by those at
 s = 1, into the coefficients of the polynomial of degree `2m + 1` that has them, in powers
-of s. Row `q + 1` belongs to the power `q`.
+of s - 1/2. Row `q + 1` belongs to the power `q`. The entries are integers divided by powers
+of two, which are exact in floating point.
 """
 function _hermite_matrix(m::Int)
-    matrix = zeros(Int, 2 * m + 2, 2 * m + 2)
+    n_poly = 2 * m + 2
+    # first in powers of s
+    matrix = zeros(Int, n_poly, n_poly)
     for k in 0:m, i in 0:m-k
         factor = binomial(m + i, i)
         # coefficient k at s = 0 goes with s^k (1 - s)^(m + 1) times the sum over i of
@@ -59,7 +76,14 @@ function _hermite_matrix(m::Int)
             matrix[m+r+2, m+k+2] += factor * (-1)^(k + r) * binomial(k + i, r)
         end
     end
-    return matrix
+
+    # then in powers of s - 1/2, by the binomial expansion of every power of s
+    centered = zeros(Rational{Int}, n_poly, n_poly)
+    for c in 1:n_poly, power in 0:n_poly-1, q in 0:power
+        centered[q+1, c] += matrix[power+1, c] * binomial(power, q) *
+                            INTERVAL_MIDDLE^(power - q)
+    end
+    return centered
 end
 
 const HERMITE_MATRICES = Dict(m => _hermite_matrix(m) for m in values(KNOT_DERIVATIVES))
@@ -222,7 +246,8 @@ function _differentiated_hermite_matrix(::Type{W}, m::Int, derivative::Int) wher
 end
 
 # The weight table of the interval of width `h` between the knots with weights `left` and
-# `right`: one row per stencil node and one column per power of s. The left knot is node M
+# `right`: one row per stencil node and one column per power of s - 1/2, where s in [0, 1]
+# is the position within the interval. The left knot is node M
 # of the stencil; its weights cover the nodes 1 to 2M - 1 and those of the right knot the
 # nodes 2 to 2M. `hermite` is the matrix of `_differentiated_hermite_matrix`.
 function _knot_table(::Type{T}, left::KnotWeights{W}, right::KnotWeights{W}, h::W,
@@ -273,8 +298,9 @@ Compute the weight tables of `kernel`, one of `:n4`, `:n5`, `:n7` and `:n9`, for
 intervals listed in `intervals` on the axis `knots` (the original knots, without ghosts) and
 store them in `weight_coeffs`; the other entries are left as they are.
 
-The tables have the layout of those of the `b` kernels (see `_b_weight_tables!`): one row
-per stencil node and one column per power of the position s in [0, 1] within the interval.
+The tables have the layout of those of the `b` kernels (see `_b_weight_tables!`), with one
+row per stencil node and one column per power, but the powers are those of s - 1/2, where s
+in [0, 1] is the position within the interval (see `_table_origin`).
 The factor (1/h)^derivative is applied at evaluation. A table depends only on the knots
 around its interval.
 """

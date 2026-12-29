@@ -143,11 +143,13 @@ end
         @test_throws ArgumentError convolution_interpolation(x, f, kernel = k)
     end
     # :a3, :a4 and :b5 evaluate as :n3, :n4 and :n5
+    # (compared to rounding: the compiler may round two calls in one expression differently)
+    points = range(0.0, 1.0, length = 57)
     for (name, form) in ((:a3, :n3), (:a4, :n4), (:b5, :n5))
         itp = convolution_interpolation(x, f, kernel = name)
         itp_form = convolution_interpolation(x, f, kernel = form)
         @test occursin(string(form), sprint(show, itp))
-        @test all(itp(t) == itp_form(t) for t in range(0.0, 1.0, length = 57))
+        @test maximum(abs(itp(t) - itp_form(t)) for t in points) < 1e-14
         @test isapprox(itp(0.3), sin(2π * 0.3), atol = 1e-4)
     end
     # and :n4 and :n5 as :a4 and :b5 on a uniform grid
@@ -156,6 +158,6 @@ end
     for (name, form) in ((:a4, :n4), (:b5, :n5))
         itp = convolution_interpolation(u, fu, kernel = name)
         itp_form = convolution_interpolation(u, fu, kernel = form)
-        @test all(itp(t) == itp_form(t) for t in range(0.0, 1.0, length = 57))
+        @test maximum(abs(itp(t) - itp_form(t)) for t in points) < 1e-14
     end
 end

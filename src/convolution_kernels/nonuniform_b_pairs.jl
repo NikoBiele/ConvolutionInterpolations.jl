@@ -310,11 +310,11 @@ function _b_pair_tables!(weight_coeffs::Vector{Matrix{T}},
     return weight_coeffs
 end
 
-# The kernel data of every b kernel at every derivative order it allows on a nonuniform
-# grid. It depends on nothing but the kernel, so it is built when the package is
-# precompiled and only read afterwards.
+# The kernel data of :b11 and :b13, the kernels whose tables are projected, at every
+# derivative order they allow on a nonuniform grid. It depends on nothing but the kernel, so
+# it is built when the package is precompiled and only read afterwards.
 const B_TABLE_KERNELS = Dict((degree, derivative) => _b_table_kernel(degree, derivative)
-                             for degree in (:b5, :b7, :b9, :b11, :b13)
+                             for degree in (:b11, :b13)
                              for derivative in 0:_max_derivative_order(degree, true))
 
 # The stored kernel data of `degree` at derivative order `derivative`. A combination that

@@ -150,7 +150,7 @@ end
         # themselves far smaller than the rest of their table.
         tolerance = 1e-20
         zero_tolerance = 1e-28
-        for kernel in (:b5, :b7, :b9, :b11, :b13)
+        for kernel in (:b11, :b13)
             worst = 0.0
             worst_at_zero = 0.0
             total_differing = 0
@@ -174,7 +174,7 @@ end
         println("    - Float32 tables against BigFloat tables rounded to Float32...")
         CI = ConvolutionInterpolations
         x = Float32.(cosine_test_axis(41))
-        for kernel in (:b5, :b7), derivative in (0, 1)
+        for kernel in (:b11, :b13), derivative in (0, 1)
             M, _ = CI.nonuniform_b_params(kernel)
             tables, expanded = CI.precompute_nonuniform_b_all(x, kernel, derivative)
             reference = bigfloat_table_reference(x, kernel, derivative)
@@ -193,10 +193,10 @@ end
         println("    - a BigFloat axis is not sent through pair arithmetic...")
         CI = ConvolutionInterpolations
         x = big.(cosine_test_axis(21))
-        M, _ = CI.nonuniform_b_params(:b7)
-        tables, expanded = CI.precompute_nonuniform_b_all(x, :b7, 1)
+        M, _ = CI.nonuniform_b_params(:b11)
+        tables, expanded = CI.precompute_nonuniform_b_all(x, :b11, 1)
         @test eltype(tables) == Matrix{BigFloat}
-        @test tables == bigfloat_table_reference(x, :b7, 1)
+        @test tables == bigfloat_table_reference(x, :b11, 1)
         @test expanded == BigFloat.(rational_expanded_knots(x, M))
     end
 
@@ -204,7 +204,7 @@ end
         println("    - ghost knots continue the end intervals...")
         CI = ConvolutionInterpolations
         x = stretched_test_axis(41)
-        for kernel in (:b5, :b13)
+        for kernel in (:b11, :b13)
             M, _ = CI.nonuniform_b_params(kernel)
             expanded = CI.precompute_nonuniform_b_all(x, kernel, 0)[2]
             @test length(expanded) == length(x) + 2 * M
@@ -219,7 +219,7 @@ end
         CI = ConvolutionInterpolations
         x = cosine_test_axis(61)
         wanted = [1, 2, 17, 40, 60]
-        for kernel in (:b7, :b13)
+        for kernel in (:b11, :b13)
             full = CI.precompute_nonuniform_b_all(x, kernel, 1)[1]
             placeholders = [fill(NaN, 1, 1) for _ in 1:length(x)-1]
             some = copy(placeholders)
@@ -238,7 +238,7 @@ end
         println("    - kernel data is stored for every allowed derivative order...")
         CI = ConvolutionInterpolations
         x = cosine_test_axis(41)
-        for kernel in (:b5, :b7, :b9, :b11, :b13)
+        for kernel in (:b11, :b13)
             max_order = CI._max_derivative_order(kernel, true)
             @test all(haskey(CI.B_TABLE_KERNELS, (kernel, derivative))
                       for derivative in 0:max_order)

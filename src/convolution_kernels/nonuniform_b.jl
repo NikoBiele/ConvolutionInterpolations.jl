@@ -1,7 +1,7 @@
 # ============================================================
 # Nonuniform b-kernel interpolation — core precomputation
 # 
-# For any b-series kernel (b5, b7, b9, b11, b13), provides
+# For the kernels without a closed form there, b11 and b13, provides
 # high-order interpolation and derivatives on nonuniform grids.
 #
 # Three key adaptations from uniform to nonuniform:
@@ -14,8 +14,9 @@
 # The (1/h₀)^derivative chain rule factor is applied at evaluation
 # time, matching the uniform-grid pattern.
 #
-# All precomputation uses Rational{BigInt} for exact arithmetic.
-# The result is stored as Float64 polynomial coefficients for fast evaluation.
+# The kernel coefficients and the knots are exact rationals; the projection runs in
+# pairs of Float64, or in BigFloat for other knot types (see nonuniform_b_pairs.jl).
+# The tables are rounded once to the element type of the knots.
 # ============================================================
 
 
@@ -32,9 +33,6 @@ function nonuniform_b_params(degree::Symbol)
     degree == :n5  && return (5,  5)
     degree == :n7  && return (5,  7)
     degree == :n9  && return (6,  9)
-    degree == :b5  && return (5,  5)
-    degree == :b7  && return (6,  7)
-    degree == :b9  && return (7,  9)
     degree == :b11 && return (8, 11)
     degree == :b13 && return (9, 13)
     error("nonuniform_b_params: unsupported kernel $degree")
@@ -52,13 +50,7 @@ axis; the order is checked per axis by the constructor, and here only against th
 nonuniform limit, `_max_derivative_order(degree, true)`, as a backstop for internal calls.
 """
 function _get_kernel_rational_coefs(degree::Symbol, derivative::Int=0)
-    base = if degree == :b5
-        b5_coefs
-    elseif degree == :b7
-        b7_coefs
-    elseif degree == :b9
-        b9_coefs
-    elseif degree == :b11
+    base = if degree == :b11
         b11_coefs
     elseif degree == :b13
         b13_coefs

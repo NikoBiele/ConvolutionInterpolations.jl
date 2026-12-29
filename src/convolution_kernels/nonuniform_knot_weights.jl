@@ -30,8 +30,9 @@ const N5_SLOPE_OUTER = -87//64
 const N5_HALF_CURVATURE_OUTER = -87//16
 const N5_HALF_CURVATURE_CENTRAL = 91//8
 
-# The kernels of nonuniform grids whose weights are tabulated per interval
-const TABLE_KERNELS = (:n4, :n5, :n7, :n9, :b7, :b9, :b11, :b13)
+# The kernels of nonuniform grids whose weights are tabulated per interval. :a4, :b5, :b7
+# and :b9 have become :n4, :n5, :n7 and :n9 before this is asked (`_kernels_for_grid`)
+const TABLE_KERNELS = (:n4, :n5, :n7, :n9, :b11, :b13)
 
 # The number of derivatives given at the knots, for the kernels with closed-form tables
 const KNOT_DERIVATIVES = Dict(:n4 => 1, :n5 => 2, :n7 => 3, :n9 => 4)

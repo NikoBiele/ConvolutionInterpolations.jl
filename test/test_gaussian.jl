@@ -22,6 +22,28 @@ println("    - Gaussian smoothing kernel")
     @test maximum(abs.(itp2.(xs2, ys2') - vs2)) < 0.1
 end
 
+println("    - extrapolation of the Gaussian interpolant...")
+@testset "Gaussian extrapolation" begin
+    xs = range(0.0, 1.0, length = 60)
+    vs = sin.(2 * pi .* xs)
+    for extrap in (:line, :flat, :periodic, Line(), Flat())
+        # 1D takes the keyword with a plain knot vector, as it does with a tuple
+        itp = convolution_gaussian(xs, vs, 0.1; extrap)
+        itp_tuple = convolution_gaussian((xs,), vs, 0.1; extrap)
+        @test all(itp(x) == itp_tuple(x) for x in (-0.1, 0.4, 1.2))
+    end
+    # the value at the end of the grid, and one period further
+    @test convolution_gaussian(xs, vs, 0.1; extrap = :flat)(1.2) ==
+          convolution_gaussian(xs, vs, 0.1)(1.0)
+    periodic = convolution_gaussian(xs, vs, 0.1; extrap = :periodic)
+    @test isapprox(periodic(1.3), periodic(0.3); atol = 1e-12)
+    # outside the grid by default, and the rule that needs a polynomial kernel
+    @test_throws DomainError convolution_gaussian(xs, vs, 0.1)(1.2)
+    @test_throws ArgumentError convolution_gaussian(xs, vs, 0.1; extrap = :natural)
+    @test_throws ArgumentError convolution_gaussian((xs, xs), vs * vs', 0.1;
+                                                    extrap = Natural())
+end
+
 println("    - Convolution_smooth")
 @testset "convolution_smooth" begin
     # root-mean-square of an array: concentrated, unlike the maximum, which measures the

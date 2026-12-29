@@ -174,8 +174,8 @@ by `B`. Useful for noisy data where exact interpolation is undesirable.
   `convolution_smooth`, which evaluates on the knots only, takes any `B`.
 
 # Keyword Arguments
-- `extrap`: extrapolation behavior, default `Throw()`. See
-  [`convolution_interpolation`](@ref).
+- `extrap`: extrapolation behavior, default `Throw()`; `:line`, `:flat` and `:periodic`
+  work as in [`convolution_interpolation`](@ref). `:natural` is not available here.
 
 # Returns
 A `ConvolutionExtrapolation` interpolant supporting evaluation at arbitrary locations.
@@ -200,18 +200,23 @@ itp2(1.0, 2.0)   # evaluate at arbitrary 2D point
 See also: [`convolution_smooth`](@ref), [`convolution_interpolation`](@ref)
 """
 function convolution_gaussian(knots::AbstractVector, values::AbstractArray{T,1},
-                                B::P) where {T,P}
-    itp = convolution_gaussian_itp((knots,), values, B)
-    return ConvolutionExtrapolation(itp, Throw())
+                              B::P; extrap::EXT=Throw()
+                              ) where {T,P,EXT<:Union{Symbol,AbstractExtrapolation}}
+    return convolution_gaussian((knots,), values, B; extrap)
 end
 
-# extrapolation keyword option
+# any number of dimensions, with the knots as a tuple
 function convolution_gaussian(knots::NTuple{N,AbstractVector}, values::AbstractArray{T,N},
                               B::P; extrap::EXT=Throw()
                               ) where {T,N,P,EXT<:Union{Symbol,AbstractExtrapolation}}
-
+    rule = _extrap_type(extrap)
+    if rule isa Natural
+        throw(ArgumentError("extrap = :natural continues the data with a piecewise " *
+                            "polynomial kernel and is not available for " *
+                            "convolution_gaussian. Use :line, :flat or :periodic."))
+    end
     itp = convolution_gaussian_itp(knots, values, B)
-    return ConvolutionExtrapolation(itp, _extrap_type(extrap))
+    return ConvolutionExtrapolation(itp, rule)
 end
 
 @inline function θ(terms::Int, B::G) where G

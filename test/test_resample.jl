@@ -30,6 +30,21 @@ println("-"^60)
         @test errors[1] >= errors[2] >= errors[3] >= errors[4]
     end
 
+    @testset "1D resample with keywords and plain knots" begin
+        println("    - 1D resample with keywords and plain knots")
+        xs_in = range(0.0, 1.0, length = 41)
+        xs_out = range(0.0, 1.0, length = 81)
+        signal = sin.(2 .* xs_in)
+        for keywords in ((; kernel = :b5), (; derivative = 1), (; bc = (:linear, :poly)),
+                         (; kernel = :a4, derivative = 1, bc = :poly))
+            @test convolution_resample(xs_in, xs_out, signal; keywords...) ==
+                  convolution_resample((xs_in,), (xs_out,), signal; keywords...)
+        end
+        # and they take effect
+        slope = convolution_resample(xs_in, xs_out, signal; derivative = 1)
+        @test maximum(abs.(slope .- 2 .* cos.(2 .* xs_out))) < 1e-6
+    end
+
     @testset "2D resample preserves signal" begin
         println("    - 2D resample preserves signal")
         xs_in  = range(0.0, 2π, length=50)

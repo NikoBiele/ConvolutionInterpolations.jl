@@ -21,10 +21,10 @@ when an output point lies outside their range. For data on a nonuniform grid, or
 extrapolate, build an interpolant with `convolution_interpolation` instead.
 
 # Keyword Arguments
-With keywords, `knots_in` and `knots_out` are tuples in every dimension, so `(x,)` and
-`(x_new,)` in 1D.
 - `kernel=:b7`: the convolution kernel, a `Symbol` for all axes or a tuple with one per
-  axis, from the kernels of uniform grids (see `convolution_interpolation`).
+  axis, from the kernels of uniform grids (see `convolution_interpolation`). The default is
+  the same in every dimension, since the axes are resampled one at a time and a wide kernel
+  stays cheap.
 - `derivative=0`: the derivative order, an `Int` for all axes or a tuple with one per axis,
   within the range of the kernel (see `convolution_interpolation`). Antiderivatives are not
   supported here; use `convolution_interpolation` with a negative `derivative`.
@@ -50,8 +50,8 @@ x_fine   = range(0.0, 2π, length=200)
 y_coarse = sin.(x_coarse)
 y_fine   = convolution_resample(x_coarse, x_fine, y_coarse)
 
-# 1D with a keyword: the knots as one-element tuples
-y_fine_b5 = convolution_resample((x_coarse,), (x_fine,), y_coarse; kernel=:b5)
+# 1D with another kernel
+y_fine_b5 = convolution_resample(x_coarse, x_fine, y_coarse; kernel=:b5)
 
 # 2D resampling
 xs = range(0.0, 2π, length=20)
@@ -68,123 +68,11 @@ z_dx = convolution_resample((xs, ys), (xs_fine, ys_fine), z; derivative=(1, 0))
 See also: [`convolution_interpolation`](@ref), [`convolution_smooth`](@ref)
 """
 function convolution_resample(knots_in::AbstractVector, knots_out::AbstractVector,
-                              values::AbstractVector{T}) where {T}
-    return convolution_resample_internal((knots_in,), (knots_out,), values,
-                                        (:b7,),
-                                        (0,),
-                                        ((:detect,:detect),))
+                              values::AbstractVector; keywords...)
+    return convolution_resample((knots_in,), (knots_out,), values; keywords...)
 end
 
-# 2D convenience wrapper
-function convolution_resample(knots_in::NTuple{2,AbstractVector},
-                              knots_out::NTuple{2,AbstractVector},
-                              values::AbstractArray{T,2}) where {T}
-    return convolution_resample_internal(knots_in, knots_out, values,
-                                        (:b7,:b7),
-                                        (0,0),
-                                        ((:detect,:detect),(:detect,:detect)))
-end
-
-# 3D convenience wrapper
-function convolution_resample(knots_in::NTuple{3,AbstractVector},
-                              knots_out::NTuple{3,AbstractVector},
-                              values::AbstractArray{T,3}) where {T}
-    return convolution_resample_internal(knots_in, knots_out, values,
-                                        (:b7,:b7,:b7),
-                                        (0,0,0),
-                                        ((:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect)))
-end
-
-# 4D convenience wrapper
-function convolution_resample(knots_in::NTuple{4,AbstractVector},
-                              knots_out::NTuple{4,AbstractVector},
-                              values::AbstractArray{T,4}) where {T}
-    return convolution_resample_internal(knots_in, knots_out, values,
-                                        (:b7,:b7,:b7,:b7),
-                                        (0,0,0,0),
-                                        ((:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect),(:detect,:detect)))
-end
-
-# 5D convenience wrapper
-function convolution_resample(knots_in::NTuple{5,AbstractVector},
-                              knots_out::NTuple{5,AbstractVector},
-                              values::AbstractArray{T,5}) where {T}
-    return convolution_resample_internal(knots_in, knots_out, values,
-                                        (:b7,:b7,:b7,:b7,:b7),
-                                        (0,0,0,0,0),
-                                        ((:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect)))
-end
-
-# 6D convenience wrapper
-function convolution_resample(knots_in::NTuple{6,AbstractVector},
-                              knots_out::NTuple{6,AbstractVector},
-                              values::AbstractArray{T,6}) where {T}
-    return convolution_resample_internal(knots_in, knots_out, values,
-                                        (:b7,:b7,:b7,:b7,:b7,:b7),
-                                        (0,0,0,0,0,0),
-                                        ((:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect),(:detect,:detect)))
-end
-
-# 7D convenience wrapper
-function convolution_resample(knots_in::NTuple{7,AbstractVector},
-                              knots_out::NTuple{7,AbstractVector},
-                              values::AbstractArray{T,7}) where {T}
-    return convolution_resample_internal(knots_in, knots_out, values,
-                                        (:b7,:b7,:b7,:b7,:b7,:b7,:b7),
-                                        (0,0,0,0,0,0,0),
-                                        ((:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect)))
-end
-
-# 8D convenience wrapper
-function convolution_resample(knots_in::NTuple{8,AbstractVector},
-                              knots_out::NTuple{8,AbstractVector},
-                              values::AbstractArray{T,8}) where {T}
-    return convolution_resample_internal(knots_in, knots_out, values,
-                                        (:b7,:b7,:b7,:b7,:b7,:b7,:b7,:b7),
-                                        (0,0,0,0,0,0,0,0),
-                                        ((:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect),(:detect,:detect)))
-end
-
-# 9D convenience wrapper
-function convolution_resample(knots_in::NTuple{9,AbstractVector},
-                              knots_out::NTuple{9,AbstractVector},
-                              values::AbstractArray{T,9}) where {T}
-    return convolution_resample_internal(knots_in, knots_out, values,
-                                        (:b7,:b7,:b7,:b7,:b7,:b7,:b7,:b7,:b7),
-                                        (0,0,0,0,0,0,0,0,0),
-                                        ((:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect)))
-end
-
-# 10D convenience wrapper
-function convolution_resample(knots_in::NTuple{10,AbstractVector},
-                              knots_out::NTuple{10,AbstractVector},
-                              values::AbstractArray{T,10}) where {T}
-    return convolution_resample_internal(knots_in, knots_out, values,
-                                        (:b7,:b7,:b7,:b7,:b7,:b7,:b7,:b7,:b7,:b7),
-                                        (0,0,0,0,0,0,0,0,0,0),
-                                        ((:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect),(:detect,:detect),
-                                         (:detect,:detect),(:detect,:detect)))
-end
-
+# any number of dimensions, with the knots as tuples
 function convolution_resample(knots_in::NTuple{N,AbstractVector},
                               knots_out::NTuple{N,AbstractVector},
                               values::AbstractArray{E,N};
@@ -197,13 +85,8 @@ function convolution_resample(knots_in::NTuple{N,AbstractVector},
     # the coordinate type: the data's element type, or the type of its components
     T = _coordinate_type(E)
     # check and normalize inputs
-    knots_in_tuple = knots_in isa AbstractVector ? (T.(knots_in),) : 
-                  knots_in isa NTuple{N,AbstractVector} ? ntuple(d -> T.(knots_in[d]), N) :
-                    throw(ArgumentError("Invalid knots_in specification: $knots_in."))
-    knots_out_tuple = knots_out isa AbstractVector ? (T.(knots_out),) : 
-                  knots_out isa NTuple{N,AbstractVector} ?
-                  ntuple(d -> T.(knots_out[d]), N) :
-                    throw(ArgumentError("Invalid knots_out specification: $knots_out."))
+    knots_in_tuple  = ntuple(d -> T.(knots_in[d]), N)
+    knots_out_tuple = ntuple(d -> T.(knots_out[d]), N)
     kernels_tuple = kernel isa NTuple{N,Symbol} ? kernel :
                     kernel isa Symbol ? ntuple(_ -> kernel, N) :
                     kernel isa NTuple{1,Symbol} ? ntuple(_ -> kernel[1], N) :

@@ -262,6 +262,26 @@ end
         @test res < 1e-9
     end
 
+    @testset "default kernels" begin
+        println("    - Testing the default kernel by mode, grid and dimension")
+        default_kernel = ConvolutionInterpolations._default_scattered_kernel
+        # one kernel per dimension, from 1D to 6D
+        defaults(mode, nonuniform) = [default_kernel(D, mode, nonuniform) for D in 1:6]
+        @test defaults(:exact, false) == [:b5, :a4, :a4, :a3, :a3, :a3]
+        @test defaults(:exact, true) == [:b5, :a4, :a3, :a3, :a3, :a3]
+        @test defaults(:smooth, false) == [:b5, :b5, :b5, :a4, :a4, :a3]
+        @test defaults(:smooth, true) == [:b5, :b5, :b5, :a3, :a3, :a3]
+        # an exact fit on an adaptive grid in 2D has a first derivative by default
+        pts = halton_points(2, 400)
+        vals = [g2(pts[1, i], pts[2, i]) for i in 1:400]
+        fit = fit_scattered(pts, vals; grid = :adaptive)
+        @test fit.kernel == :a4
+        itp_dx = convolution_interpolation(fit.knots, fit.values; fit.kernel, fit.bc,
+                                           derivative = (1, 0))
+        ev = range(0.1, 0.9, length = 31)
+        @test maximum(abs(itp_dx(x, y) - g2_dx(x, y)) for x in ev, y in ev) < 1e-3
+    end
+
     @testset "guardrails" begin
         println("    - Testing scattered fit errors thrown correctly")
         pts = halton_points(2, 100)

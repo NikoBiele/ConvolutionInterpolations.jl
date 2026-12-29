@@ -77,16 +77,17 @@ Two modes:
 
 # Keyword Arguments
 - `kernel::Union{Symbol,NTuple{D,Symbol}}=:auto`: leave it at the default unless
-  you need a derivative that the default kernel does not have; `:b5` is then the
-  usual choice. From 2D up the grid is mostly gaps between the data points, where
-  the roughness order sets the accuracy and the kernel order hardly matters. Unlike
-  on gridded data, a wider kernel therefore gains little; it makes the fit slower
-  and its system ill-conditioned. `:b9` and wider are not recommended, and on
-  nonuniform grids they can be far off between the points. The interpolant must
+  you need a derivative that the default kernel does not have; `:b5` on a uniform
+  grid is then the usual choice. From 2D up the grid is mostly gaps between the data
+  points, where the roughness order sets the accuracy and the kernel order hardly
+  matters. Unlike on gridded data, a wider kernel therefore gains little; it makes
+  the fit slower and its system ill-conditioned. `:b9` and wider are not
+  recommended. On a nonuniform grid this shows earlier: from 2D an exact fit with
+  any `:b` kernel can fail or be far off between the points. The interpolant must
   use the kernel of the fit, which the result returns.
   - `:auto` for `:exact`: `:b5` in 1D, where it is the fastest and most accurate
     choice; on a uniform grid `:a4` in 2-3D and `:a3` from 4D, on a nonuniform grid
-    `:a3` from 2D.
+    `:a4` in 2D and `:a3` from 3D.
   - `:auto` for `:smooth`, which coarsens its grid and so keeps wider kernels cheap:
     `:b5` in 1-3D; from 4D `:a4` in 4-5D and `:a3` above on a uniform grid, and
     `:a3` on a nonuniform one.
@@ -648,28 +649,30 @@ function _default_roughness_order(mode::Symbol, kernel::Symbol, ns::Int, nonunif
     return 5
 end
 
-"""Scattered-path default kernel. `:smooth`: `:b5` for 1-3D on both grid types (the fit
-coarsens to the grid its smoothing needs, so the wide kernel stays cheap), then `:a4` for
-4-5D and `:a3` above on uniform grids, `:n3` on nonuniform grids (closed-form weights, no
-per-interval precompute). `:exact`: `:b5` in 1D on both grid types, where it is both the
-fastest and the most accurate choice; from 2D `:a4` (2-3D) and `:a3` (4D+) on uniform
-grids, `:n3` on nonuniform grids. From 2D up the grid is mostly gaps between the data
-points, the roughness order rather than the kernel order sets the accuracy, and the narrow
-kernels match the `:b` kernels at a fraction of the factorization cost; on nonuniform
-grids the `:b` kernels also oscillate where the data thin out towards the bounds, which
-`:n3`'s quadratic ghosts do not. Measured on a Runge bump and a smooth wave, uniform and
-clustered points, 1-4D."""
-function _default_scattered_kernel(D::Int, mode::Symbol = :smooth, nonuniform::Bool = false)
+"""Default kernel of a scattered fit in `D` dimensions. `:smooth` coarsens to the grid its
+smoothing needs, so the wide `:b5` stays cheap in 1-3D; above that `:a4` in 4-5D on uniform
+grids, and `:a3` otherwise. `:exact` uses `:b5` in 1D, where it is the fastest and most
+accurate choice. From 2D up its grid is mostly gaps between the data points, where the
+roughness order rather than the kernel order sets the accuracy, and the narrow kernels
+match the `:b` kernels at a fraction of the cost: `:a4` in 2-3D on uniform grids and in 2D
+on nonuniform ones, and `:a3` otherwise. On nonuniform grids `:a4` is more accurate than
+`:a3` in 2D; from 3D it gains nothing and makes the system ill-conditioned."""
+function _default_scattered_kernel(D::Int, mode::Symbol, nonuniform::Bool)
     if mode === :smooth
-        # the fit coarsens its grid, so the wide kernel stays cheap
-        D <= 3 && return :b5
-        nonuniform && return :n3      # 4D+: the cheap kernels
-        return D <= 5 ? :a4 : :a3
-    else                              # :exact
-        D == 1 && return :b5          # fastest and most accurate in 1D
-        nonuniform && return :n3      # 2D+: the grid is mostly gaps, the narrow kernels win
-        return D <= 3 ? :a4 : :a3
+        if D <= 3
+            return :b5
+        elseif D <= 5 && !nonuniform
+            return :a4
+        end
+        return :a3
     end
+    # :exact
+    if D == 1
+        return :b5
+    elseif D == 2 || (D == 3 && !nonuniform)
+        return :a4
+    end
+    return :a3
 end
 
 """Whether `solver = :dual` can solve this fit: it needs a uniform grid, Float64, and more

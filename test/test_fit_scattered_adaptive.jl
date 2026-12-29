@@ -78,7 +78,7 @@ end
         # the one-call wrapper builds the same interpolant as the manual path
         ka, va, _ = fit_scattered(pts, f; mode = :exact, grid = :adaptive)
         itp = convolution_interpolation(ka, va; kernel = :b5)
-        itp_w = convolution_interpolation(pts, f; mode = :exact, grid = :adaptive)
+        itp_w = interpolate_scattered_fit(pts, f; mode = :exact, grid = :adaptive)
         ev = range(x[1], x[end], length = 201)
         @test maximum(abs(itp_w(t) - itp(t)) for t in ev) < 1e-12
     end
@@ -91,7 +91,7 @@ end
         ka, va, viol = fit_scattered(pts, f; mode = :exact, grid = :adaptive)
         @test viol < 1e-9
         # same fit, built with its own kernel
-        itp = convolution_interpolation(pts, f; mode = :exact, grid = :adaptive)
+        itp = interpolate_scattered_fit(pts, f; mode = :exact, grid = :adaptive)
         @test maximum(abs(itp(pts[1, i], pts[2, i]) - f[i]) for i in 1:n) < 1e-8
         @test maximum(abs.([itp(x, y) for x in ka[1], y in ka[2]] .- va)) < 1e-10
     end
@@ -123,7 +123,7 @@ end
         end
         # the default kernel on an adaptive grid is :b5 for :smooth in 1D and 2D, which
         # evaluates as :n5 there
-        itp = convolution_interpolation(pts, noisy; grid = :adaptive, gridsize = 40)
+        itp = interpolate_scattered_fit(pts, noisy; grid = :adaptive, gridsize = 40)
         @test occursin("n5", sprint(show, itp))
         # uniformly sampled points: the point density says nothing, the knots follow the
         # signal's curvature into the layer, with fewer knots than the uniform fit
@@ -157,7 +157,7 @@ end
                                          kernel = kern)
             @test viol < 1e-9
             @test miss(convolution_interpolation(ku, vu; kernel = kern, bc = :poly)) < 1e-9
-            itp = convolution_interpolation(pts, f; mode = :exact, grid = (ax, ax),
+            itp = interpolate_scattered_fit(pts, f; mode = :exact, grid = (ax, ax),
                                             kernel = kern)
             @test miss(itp) < 1e-9
         end
@@ -174,7 +174,7 @@ end
         # adaptive knots of evenly spaced points come out uniform
         x = collect(range(0.0, 1.0, length = 40))
         y = sin.(5 .* x)
-        itp = convolution_interpolation(reshape(x, 1, :), y; mode = :exact,
+        itp = interpolate_scattered_fit(reshape(x, 1, :), y; mode = :exact,
                                         grid = :adaptive)
         @test maximum(abs.(itp.(x) .- y)) < 1e-9
     end

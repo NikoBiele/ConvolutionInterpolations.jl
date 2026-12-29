@@ -88,7 +88,7 @@ end
         println("    - Testing convolution_interpolation(points, values) with :a1 (3D)")
         pts = a1_points(3, 500)
         f = [a1_wave(p) for p in eachcol(pts)]
-        itp = convolution_interpolation(pts, f; kernel = :a1, mode = :exact)
+        itp = interpolate_scattered_fit(pts, f; kernel = :a1, mode = :exact)
         at_data = maximum(abs(itp(p...) - f[i]) for (i, p) in enumerate(eachcol(pts)))
         println("      interpolant at the data $(round(at_data, sigdigits = 2))")
         @test at_data < 1e-8

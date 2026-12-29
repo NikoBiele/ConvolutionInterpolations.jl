@@ -117,7 +117,7 @@ end
         println("    - Testing convolution_interpolation(points, values) in 4D")
         pts = dual_points(4, 400)
         f = [dual_runge(p) for p in eachcol(pts)]
-        itp_direct = convolution_interpolation(pts, f; mode = :exact)
+        itp_direct = interpolate_scattered_fit(pts, f; mode = :exact)
         knots, vals, _ = fit_scattered(pts, f; mode = :exact)
         itp_manual = dual_interpolant(knots, vals)
         probes = 0.8 .* dual_points(4, 20; skip = 10_000)       # well inside the data's box

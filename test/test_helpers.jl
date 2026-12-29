@@ -66,3 +66,10 @@ function stable_randn(seed::Int, dims::Int...)
     end
     return out
 end
+
+"""Interpolant of a scattered fit: `fit_scattered` with the given keywords, and the fitted
+grid interpolated with the kernel and the boundary condition of the fit."""
+function interpolate_scattered_fit(points, values; derivative = 0, keywords...)
+    fit = fit_scattered(points, values; keywords...)
+    return convolution_interpolation(fit.knots, fit.values; fit.kernel, fit.bc, derivative)
+end

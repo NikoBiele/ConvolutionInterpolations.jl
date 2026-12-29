@@ -77,7 +77,7 @@ end
         gaussian_plane(p) = 1 + sum(d * p[d] for d in eachindex(p))
         for (name, fun) in (("Runge", gaussian_runge), ("linear", gaussian_plane))
             f = [fun(p) for p in eachcol(pts)]
-            itp = convolution_interpolation(pts, f; kernel = :a1, mode = :exact, q = 2,
+            itp = interpolate_scattered_fit(pts, f; kernel = :a1, mode = :exact, q = 2,
                                             gridsize = 4)
             at_data = maximum(abs(itp(p...) - fun(p)) for p in eachcol(pts))
             away = maximum(abs(itp(p...) - fun(p)) for p in eachcol(inside))

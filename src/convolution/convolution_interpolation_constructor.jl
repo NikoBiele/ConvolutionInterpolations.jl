@@ -218,6 +218,13 @@ function ConvolutionInterpolation(knots::Union{AbstractVector,NTuple{N,AbstractV
         throw(ArgumentError("Antiderivatives (derivative < 0) are not supported in lazy " *
                             "mode."))
     end
+    # an antiderivative sums over every knot, so a single NaN would spoil all of it
+    if any(<(0), derivatives_tuple) && _scattered_has_nan(vs)
+        throw(ArgumentError("Antiderivatives (derivative < 0) need a value at every " *
+                            "knot, but the data contain NaN. A scattered fit with " *
+                            "support = :data leaves knots out in this way; use " *
+                            "support = :box there."))
+    end
 
     # antiderivatives of order 2 and higher (derivative = -M, M ≥ 2): up to each kernel's
     # highest integral order, in every dimension

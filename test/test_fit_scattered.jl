@@ -35,7 +35,7 @@ end
             f = dims == 1 ? g1.(vec(pts)) :
                 dims == 2 ? [g2(pts[1,i], pts[2,i]) for i in 1:size(pts,2)] :
                             [g3(pts[1,i], pts[2,i], pts[3,i]) for i in 1:size(pts,2)]
-            itp = convolution_interpolation(pts, f; mode = :exact)
+            itp = interpolate_scattered_fit(pts, f; mode = :exact)
             res = maximum(abs(itp(pts[:, i]...) - f[i]) for i in 1:size(pts, 2))
             @test res < tol
         end
@@ -55,7 +55,7 @@ end
             pts[2, k] = clamp(xg[ci[2]] + 1e-3h * (2u[2, k] - 1), 0.0, 1.0)
         end
         vals = [g2(pts[1,i], pts[2,i]) for i in 1:size(pts, 2)]
-        itp_sc = convolution_interpolation(pts, vals; kernel = :b5, mode = :exact)
+        itp_sc = interpolate_scattered_fit(pts, vals; kernel = :b5, mode = :exact)
         ev = range(0.1, 0.9, length = 21)
         dmax = maximum(abs(itp_sc(x, y) - itp_grid(x, y)) for x in ev, y in ev)
         @test dmax < 1e-3          # O(perturbation * f') + both fit errors
@@ -70,7 +70,7 @@ end
         for n_side in (20, 40)
             pts = jittered_pts(n_side, 0.35, 3)
             vals = [g2(pts[1,i], pts[2,i]) for i in 1:size(pts, 2)]
-            itp = convolution_interpolation(pts, vals; kernel = :b5, mode = :exact)
+            itp = interpolate_scattered_fit(pts, vals; kernel = :b5, mode = :exact)
             ev = range(0.1, 0.9, length = 31)
             push!(rmss, sqrt(mean((itp(x, y) - g2(x, y))^2 for x in ev, y in ev)))
         end
@@ -187,7 +187,7 @@ end
         @test info4.noise < 1e-3
 
         # the convenience constructor uses the same fit
-        itp5 = convolution_interpolation(pts, noisy; kernel = :b5, mode = :smooth)
+        itp5 = interpolate_scattered_fit(pts, noisy; kernel = :b5, mode = :smooth)
         @test maximum(abs(itp5(x, y) - itp(x, y)) for x in ev, y in ev) < 1e-10
 
         # 1D: noise reduction with grid refinement
@@ -213,13 +213,14 @@ end
         _, gvals7, info7 = fit_scattered(pts, noisy; mode = :smooth, kernel = :b5, q = 5)
         @test gvals6 == gvals7
         @test info6 == info7
-        itp6 = convolution_interpolation(pts, noisy)
+        itp6 = interpolate_scattered_fit(pts, noisy)
         itp7 = ConvolutionInterpolation(knots6, gvals6; kernel = :b5, bc = :poly)
         @test maximum(abs(itp6(x, y) - itp7(x, y)) for x in ev, y in ev) < 1e-12
 
         # a small cap is accepted; whether it warns depends on the fitted smoothing (the
-        # noise-free case above warns)
-        @test fit_scattered(pts, noisy; oversample = 0.2) isa Tuple
+        # noise-free case above warns). The result names what the interpolant needs
+        fit = fit_scattered(pts, noisy; oversample = 0.2)
+        @test keys(fit) == (:knots, :values, :info, :kernel, :bc)
 
         # errors: the removed :lsq mode and invalid smoothing parameters
         @test_throws ArgumentError fit_scattered(pts, noisy; mode = :lsq)
@@ -232,7 +233,7 @@ end
         println("    - Testing scattered fit per-dimension kernels")
         pts = jittered_pts(25, 0.35, 13)
         vals = [g2(pts[1,i], pts[2,i]) for i in 1:size(pts, 2)]
-        itp = convolution_interpolation(pts, vals; kernel = (:b7, :b5), mode = :exact)
+        itp = interpolate_scattered_fit(pts, vals; kernel = (:b7, :b5), mode = :exact)
         res = maximum(abs(itp(pts[1,i], pts[2,i]) - vals[i]) for i in 1:size(pts, 2))
         @test res < 1e-9
     end
@@ -255,7 +256,7 @@ end
         pts[2, :] .= 2 .* pts[2, :] .- 1         # [-1, 1]
         gg(x, y) = sin(2x) * cos(1.5y)
         vals = [gg(pts[1,i], pts[2,i]) for i in 1:size(pts, 2)]
-        itp = convolution_interpolation(pts, vals; kernel = :b5, mode = :exact)
+        itp = interpolate_scattered_fit(pts, vals; kernel = :b5, mode = :exact)
         res = maximum(abs(itp(pts[1,i], pts[2,i]) - vals[i]) for i in 1:size(pts, 2))
         @test res < 1e-9
     end

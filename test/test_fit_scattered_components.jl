@@ -89,7 +89,7 @@ end
                 "rotation")
         pts = halton_points(2, 500)
         vals = fitc_values(pts)
-        itp = convolution_interpolation(pts, vals; mode = :exact)
+        itp = interpolate_scattered_fit(pts, vals; mode = :exact)
         @test itp(0.4, 0.6) isa SVector{3,Float64}
         # the data are reproduced
         misfit = maximum(maximum(abs, itp(pts[1, i], pts[2, i]) - vals[i])
@@ -97,18 +97,18 @@ end
         @test misfit < 1e-8
         # every component is the interpolant of its own fit
         for m in 1:3
-            scalar = convolution_interpolation(pts, [v[m] for v in vals]; mode = :exact)
+            scalar = interpolate_scattered_fit(pts, [v[m] for v in vals]; mode = :exact)
             @test isapprox(itp(0.4, 0.6)[m], scalar(0.4, 0.6); atol = 1e-12)
         end
         # a rotation about the origin: curl -2 and divergence 0 everywhere
         rotation = [SVector(p[2], -p[1]) for p in eachcol(pts)]
-        itp_r = convolution_interpolation(pts, rotation; mode = :exact)
+        itp_r = interpolate_scattered_fit(pts, rotation; mode = :exact)
         @test isapprox(itp_r(0.4, 0.6), SVector(0.6, -0.4); atol = 1e-8)
         @test isapprox(convolution_curl(itp_r)(0.4, 0.6), -2; atol = 1e-5)
         @test isapprox(convolution_divergence(itp_r)(0.4, 0.6), 0; atol = 1e-5)
         # an antiderivative of a fit that left knots out is refused, also for components
         pL = fitc_L_points(1600)
-        @test_throws ArgumentError convolution_interpolation(pL, fitc_values(pL);
+        @test_throws ArgumentError interpolate_scattered_fit(pL, fitc_values(pL);
                                                              mode = :exact,
                                                              support = :data,
                                                              derivative = (-1, 0))
@@ -121,7 +121,7 @@ end
         vals = fitc_values(pts)
         # the smoothing fit is the default mode of both functions
         @test_throws ArgumentError fit_scattered(pts, vals)
-        @test_throws ArgumentError convolution_interpolation(pts, vals)
+        @test_throws ArgumentError interpolate_scattered_fit(pts, vals)
         @test_throws ArgumentError fit_scattered(pts, vals; mode = :smooth,
                                                  grid = :adaptive)
         # vectors that are not static arrays

@@ -320,34 +320,25 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
     # its curvature places the knots, and the fit is repeated on them. The uniform pass
     # uses the uniform default kernel; the adaptive passes use `kernel` (default :b5).
     if mode === :smooth && grid === :adaptive
-        ku, vu, _ = fit_scattered(points, values; mode = :smooth, grid = :uniform,
-                                  gridsize, oversample, q, lambda, bc, verbose)
-        s  = convolution_interpolation(
-            ku, vu; kernel = _default_scattered_kernel(D, :smooth, false), bc = bc)
+        fit = fit_scattered(points, values; mode = :smooth, grid = :uniform,
+                            gridsize, oversample, q, lambda, bc, verbose)
         # the adaptive knot count per axis: a fraction of the uniform fit's, but at least
         # the 1D floor where the uniform fit has that many, and never more than the uniform
         # fit
         g  = gridsize isa Int ? ntuple(_ -> gridsize, D) :
              gridsize isa Tuple ? NTuple{D,Int}(gridsize) :
-             ntuple(d -> max(min(_SMOOTH_MIN_KNOTS, length(ku[d])),
-                             round(Int, _SIGNAL_BUDGET * length(ku[d]))), D)
+             ntuple(d -> max(min(_SMOOTH_MIN_KNOTS, length(fit.knots[d])),
+                             round(Int, _SIGNAL_BUDGET * length(fit.knots[d]))), D)
         lo = ntuple(d -> minimum(view(points, d, :)), D)
         hi = ntuple(d -> maximum(view(points, d, :)), D)
-        local knots, vals, info
         for pass in 1:_SIGNAL_PASSES
+            # the knots follow the curvature of the previous fit
+            s = convolution_interpolation(fit.knots, fit.values; fit.kernel, fit.bc)
             axes = _signal_axes(s, g, lo, hi; alpha, ratio)
-            knots, vals, info = fit_scattered(points, values; kernel, mode = :smooth,
-                                              grid = axes, q, lambda, bc, verbose)
-            # the interpolant of the fit, with its kernel and its ghost rule
-            uniform = _all_uniform(knots)
-            kern = kernel
-            if kernel === :auto
-                kern = _default_scattered_kernel(D, :smooth, !uniform)
-            end
-            s = convolution_interpolation(knots, vals; kernel = kern,
-                                          bc = uniform ? bc : nothing)
+            fit = fit_scattered(points, values; kernel, mode = :smooth, grid = axes,
+                                q, lambda, bc, verbose)
         end
-        return knots, vals, info
+        return fit
     end
 
     # the scalar type of the values: their own for numbers, that of the components for
@@ -471,7 +462,8 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
         knots = grid === :uniform ?
                 ntuple(d -> range(lo[d], hi[d], length = n_int[d]), D) :
                 ntuple(d -> F.(axes[d]), D)
-        return knots, F.(reshape(c_int, n_int)), info
+        return (; knots, values = F.(reshape(c_int, n_int)), info, kernel = kern,
+                bc = nonuniform ? :kernel : bc)
     end
 
     # ---- :exact: grid ---------------------------------------------------------
@@ -582,111 +574,9 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
     # the grid in the element type of the data, its components joined (fit_components.jl)
     vals_grid = _scattered_grid_values(E, F, cs, n_int)
     knots = F === Fs ? axes : ntuple(d -> F.(axes[d]), D)
-    # the largest violation over the data vectors
-    return knots, vals_grid, F(maximum(viols))
-end
-
-"""
-    convolution_interpolation(points::AbstractMatrix, values::AbstractVector; kwargs...)
-
-Scattered-data convolution interpolation. Each column of `points` is one data
-point (`D x Np`); `values` holds the corresponding data values.
-
-Fits the data with `fit_scattered` and wraps the fitted grid in the standard
-interpolant, so evaluation, derivatives, and integrals work exactly as for
-gridded data. The default `mode = :smooth` smooths the data with the smoothing
-chosen automatically, which suits measured, noisy data (to see the chosen
-`lambda` and the estimated noise, call `fit_scattered` directly); for trusted,
-noise-free data use `mode = :exact`, whose interpolant passes through the data.
-Unlike the gridded constructors, which always interpolate, the scattered path
-smooths by default, because scattered data are usually measurements.
-All `fit_scattered` keyword arguments are accepted, including `grid`, `alpha`
-and `ratio` for adaptive or user-supplied knot axes, plus `derivative`, which
-is forwarded to the interpolant, and `extrap`. On a uniform grid the boundary
-condition is fixed to `:poly` for consistency with the fit; on a nonuniform
-grid the interpolant's own ghost extrapolation is the one the fit used.
-A nonuniform grid gives a nonuniform interpolant (`:b5` by default for
-`:smooth` in 1-3D and for `:exact` in 1D, `:n3` otherwise; see
-`fit_scattered`): no antiderivatives (`derivative = -1`) and no lazy ghosts.
-
-The values may be static vectors or matrices (`SVector`, `SMatrix` from
-StaticArrays.jl), a vector field at the points. They need `mode = :exact`, and
-the interpolant then returns that type. On a uniform grid it can be passed to
-`convolution_jacobian`, `convolution_divergence` and `convolution_curl`; the
-default kernels of the exact fit from 2D have a first derivative only, so
-`convolution_laplacian` needs a `:b` kernel passed as `kernel`.
-
-```julia
-# 500 scattered points in 2D, one per column
-pts = rand(2, 500)
-# the signal at the points
-vals = [sin(3p[1]) * cos(2p[2]) for p in eachcol(pts)]
-# measured with noise
-noisy = vals .+ 0.05 .* randn(500)
-# smoothing chosen automatically
-itp = convolution_interpolation(pts, noisy)
-# close to the noise-free value
-itp(0.4, 0.6)
-
-# noise-free data: interpolate exactly
-itp_x = convolution_interpolation(pts, vals; mode = :exact)
-# evaluate anywhere inside the data's box
-itp_x(0.4, 0.6)
-
-# knots follow the point density
-itp_a = convolution_interpolation(pts, vals; mode = :exact, grid = :adaptive)
-
-# a vector field at the points: a rotation about the origin, one static vector per point
-using StaticArrays
-field = [SVector(p[2], -p[1]) for p in eachcol(pts)]
-# all components are fitted at once; values with components need mode = :exact
-itp_v = convolution_interpolation(pts, field; mode = :exact)
-# the interpolant returns a static vector
-itp_v(0.4, 0.6)
-# the curl of the fitted field, as a function; the exact curl of this field is -2
-curl = convolution_curl(itp_v)
-curl(0.4, 0.6)
-```
-"""
-function convolution_interpolation(points::AbstractMatrix, values::AbstractVector;
-                                   kernel::Union{Symbol,Tuple{Vararg{Symbol}}}=:auto,
-                                   mode::Symbol=:smooth,
-                                   grid::Union{Symbol,Tuple}=:uniform,
-                                   alpha::Real=1.0, ratio::Real=2.0,
-                                   gridsize::Union{Symbol,Int,Tuple{Vararg{Int}}}=:auto,
-                                   oversample::Real=0.0,
-                                   q::Union{Int,Symbol}=:auto,
-                                   lambda::Union{Symbol,Real}=:gcv,
-                                   solver::Symbol=:auto,
-                                   support::Symbol=:box, margin::Real=1.5,
-                                   W::Real=1e6, iters::Int=20, tol::Real=1e-11,
-                                   verbose::Bool=false,
-                                   derivative::Union{Int,Tuple{Vararg{Int}}}=0,
-                                   extrap::Union{Symbol,AbstractExtrapolation}=Throw())
-    D = size(points, 1)
-    knots, vals, _ = fit_scattered(points, values;
-                                   kernel, mode, grid, alpha, ratio, gridsize,
-                                   oversample, q, lambda, solver, support, margin, W,
-                                   iters, tol, verbose)
-    # the fitted knots decide, as they did in the fit: user axes can be uniform
-    nonuniform = !_all_uniform(knots)
-    kernel_res = kernel === :auto ? _default_scattered_kernel(D, mode, nonuniform) : kernel
-    # an antiderivative sums over every knot, so it cannot be formed from a grid that the
-    # support left partly empty
-    if any(<(0), derivative) && _scattered_has_nan(vals)
-        throw(ArgumentError("antiderivatives (derivative < 0) are not available for a " *
-                            "fit with support = :data that left knots out: the " *
-                            "interpolant is not defined there. Use support = :box."))
-    end
-    if nonuniform
-        # the gridded constructor detects the nonuniform knots and builds the nonuniform
-        # interpolant, whose Vandermonde ghosts are exactly the ones the fit eliminated
-        return convolution_interpolation(knots, vals; kernel = kernel_res, derivative,
-                                         extrap)
-    end
-    itp = ConvolutionInterpolation(knots, vals;
-                                       kernel = kernel_res, bc = :poly, derivative)
-    return ConvolutionExtrapolation(itp, _extrap_type(extrap))
+    # the misfit is the largest over the data vectors
+    return (; knots, values = vals_grid, info = F(maximum(viols)), kernel = kern,
+            bc = nonuniform ? :kernel : :poly)
 end
 
 # =============================================================================

@@ -169,13 +169,13 @@ end
         println("    - Testing convolution_interpolation(points, values; support = :data)")
         pts = support_points(2, 500)
         f = [support_bump(p) for p in eachcol(pts)]
-        itp_direct = convolution_interpolation(pts, f; mode = :exact, support = :data)
+        itp_direct = interpolate_scattered_fit(pts, f; mode = :exact, support = :data)
         knots, vals, _ = fit_scattered(pts, f; mode = :exact, support = :data)
         itp_manual = support_interpolant(knots, vals)
         probes = support_tests(knots, 20)
         @test all(isapprox(itp_direct(p...), itp_manual(p...)) for p in eachcol(probes))
         # an antiderivative needs every knot
-        @test_throws ArgumentError convolution_interpolation(pts, f; mode = :exact,
+        @test_throws ArgumentError interpolate_scattered_fit(pts, f; mode = :exact,
                                                              support = :data,
                                                              derivative = -1)
     end

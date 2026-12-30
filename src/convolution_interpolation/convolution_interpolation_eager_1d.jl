@@ -70,8 +70,7 @@ end
 
     # Kernel weights of all 2·eqs columns at τ = x_diff_right (column k ↔ coefficient
     # i+k−eqs)
-    rows = _column_rows(Val(K[1]), Val(DO[1]), T)
-    w = _column_weights(rows, x_diff_right)
+    w = _kernel_weights(Val(K[1]), Val(DO[1]), x_diff_right)
 
     # One dot product with the coefficients in the stencil, accumulated in their own type
     offset = i - itp.eqs[1]

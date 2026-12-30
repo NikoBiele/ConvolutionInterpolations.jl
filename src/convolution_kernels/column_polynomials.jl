@@ -138,13 +138,16 @@ end
     _column_rows(Val(kernel), Val(derivative), T)
 
 The column polynomials of `kernel` at `derivative` order, rounded once to type `T`, as
-`rows[d][k]` = coefficient of τ^(d−1) for column k. Generated once per (kernel, derivative,
-T) from the exact derivation, so the coefficients are compile-time constants in the calling
-code.
+`rows[d][k]` = coefficient of (τ − 1/2)^(d−1) for column k. In powers of τ the coefficients
+are larger and nearly cancel towards τ = 1, which would lose digits. Generated once per
+(kernel, derivative, T) from the exact derivation, so the coefficients are compile-time
+constants in the calling code.
 """
 @generated function _column_rows(::Val{kernel}, ::Val{derivative},
                                  ::Type{T}) where {kernel,derivative,T}
-    columns = _column_polynomials_exact(kernel, derivative)
+    # shifted exactly, before the rounding
+    columns = [_shift_polynomial(column, INTERVAL_MIDDLE, 1)
+               for column in _column_polynomials_exact(kernel, derivative)]
     K = length(columns)
     D = maximum(length, columns)
     rows = ntuple(d -> ntuple(k -> d <= length(columns[k]) ? T(columns[k][d]) : zero(T), K),
@@ -177,12 +180,13 @@ end
 
 Kernel weights of all 2·eqs columns of one dimension at τ = diff_right (column
 k ↔ coefficient offset + k): exact column polynomials for every kernel except `:a0`, whose
-nearest-neighbour weights are given directly.
+nearest-neighbour weights are given directly. The rows of `_column_rows` hold powers of the
+distance from the middle of the interval, so that distance is what they are evaluated at.
 """
 @inline _kernel_weights(::Val{kernel}, ::Val{derivative},
                         τ::T) where {kernel,derivative,T} =
-    _column_weights(_column_rows(Val(kernel), Val(derivative), T), τ)
-
+    _column_weights(_column_rows(Val(kernel), Val(derivative), T), τ - T(INTERVAL_MIDDLE))
+    
 # :a0 (nearest neighbour) is not a polynomial on a column, but its weights are trivial. With
 # τ = 1 − t, column 1 (coefficient i) is selected for t < 1/2 and column 2 (coefficient i+1)
 # otherwise, matching the dedicated :a0 evaluators (`x_diff_left < 0.5` selects coefs[i]).

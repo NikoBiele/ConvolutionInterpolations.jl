@@ -14,7 +14,8 @@ println("-"^60)
     # Every derivative order each kernel supports (−1 = antiderivative)
     derivatives = Dict(:a1 => -1:0,
                        :a3 => -1:1, :a4 => -1:1, :a5 => -1:1, :a7 => -1:1,
-                       :b5 => -1:3, :b7 => -1:5, :b9 => -1:5, :b11 => -1:5, :b13 => -1:5)
+                       :b5 => -1:3, :b7 => -1:5, :b9 => -1:5, :b11 => -1:5, :b13 => -1:5,
+                       :c7 => -1:4, :c9 => -1:5)
     for (kernel, ds) in derivatives, d in ds
         eqs = CI.get_equations_for_degree(kernel)
         # The kernel (or its derivative / antiderivative), evaluated exactly
@@ -23,6 +24,35 @@ println("-"^60)
         columns = CI._column_polynomials_exact(kernel, d)
         @test all(CI._poly_eval(columns[c], τ) == K(big(c - 1 - eqs) // 1 + τ)
                   for c in 1:2eqs, τ in τs)
+    end
+end
+
+# The kernel weights at evaluation, in Float64, must be the exact column polynomials to
+# rounding: for every kernel and derivative order the largest error is a few units in the
+# last place of the largest weight. Weights computed from powers of the distance from an end
+# of the interval, whose terms nearly cancel for wide kernels, do not pass.
+@testset "Kernel weights are exact to rounding" begin
+    println("    - rounding of the kernel weights")
+    CI = ConvolutionInterpolations
+    # positions within the interval that Float64 holds exactly, both ends included
+    positions = 0//1:1//64:1//1
+    for (kernel, max_order) in CI._max_derivative_uniform
+        if kernel == :a0
+            continue    # its weights are not polynomials
+        end
+        for derivative in 0:max_order
+            columns = CI._column_polynomials_exact(kernel, derivative)
+            largest_error = 0.0
+            largest_weight = 0.0
+            for t in positions
+                exact = [CI._poly_eval(column, t) for column in columns]
+                weights = CI._kernel_weights(Val(kernel), Val(derivative), Float64(t))
+                errors = [abs(Rational{BigInt}(w) - e) for (w, e) in zip(weights, exact)]
+                largest_error = max(largest_error, Float64(maximum(errors)))
+                largest_weight = max(largest_weight, Float64(maximum(abs, exact)))
+            end
+            @test largest_error <= 4 * eps(Float64) * largest_weight
+        end
     end
 end
 

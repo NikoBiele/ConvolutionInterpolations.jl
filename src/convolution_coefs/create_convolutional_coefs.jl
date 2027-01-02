@@ -104,13 +104,13 @@ This is the main entry point for boundary condition application.
 3. Applies boundary conditions dimension-by-dimension using preallocated scratch arrays
 4. Returns the complete coefficient array ready for convolution
 
-The dimension-by-dimension approach ensures proper corner and edge treatment in
-multidimensional cases.
+Edges and corners in two or more dimensions are extrapolated from the ghost values of the
+dimensions before. With `:detect` they take their rule from the lines of data that these
+ghost values come from (see `detect_rule.jl`).
 
 In two or more dimensions the ghost points of many neighbouring lines are filled at a time
 (`fill_ghost_points_blocked!`). In one dimension, and for the Gaussian kernel, they are
-filled one line at a time (`apply_boundary_conditions_for_dim!`). The ghost values are the
-same either way.
+filled one line at a time (`apply_boundary_conditions_for_dim!`).
 
 # Examples
 ```julia
@@ -167,8 +167,7 @@ function create_convolutional_coefs(vs::AbstractArray{T,N}, h::NTuple{N,T},
             if kernel_bc[dim] == (:periodic, :periodic)
                 fill_ghost_points_periodic!(c, dim, eqs[dim], size(vs, dim), periods[dim])
             else
-                fill_ghost_points_blocked!(c, dim, eqs, kernel_bc[dim], kernel_types[dim],
-                                           buffers)
+                fill_ghost_points_blocked!(c, dim, eqs, kernel_bc, kernel_types, buffers)
             end
         end
     end
@@ -184,137 +183,18 @@ function create_convolutional_coefs(vs::AbstractArray{T,N}, h::NTuple{N,T}, eqs:
 end
 
 
-## ===========================================================================
-## Boundary-condition guard for the :detect path
-##
-## Rejects the polynomial ghost extension when the Delta^ns residual exceeds
-## kappa times the local data range, where ns = size(G, 2) is the interior
-## stencil width (4 for a-kernels, 6 for :b5, 8 for :b7/:b9/:b11/:b13).
-##
-## Delta^ns annihilates exactly the space the extension reproduces
-## (degree <= ns-1), so it is the leading residual of the extension itself
-## rather than a proxy for smoothness. This replaces a d1/d2/d3 sign-change
-## heuristic.
-##
-## Ghost matrix convention: size(G) == (ng, ns); G[r, d] weights interior
-## point d into ghost g_{-r}. Only the first eqs-1 rows are ever applied.
-## The right boundary is traversed base = n_dim, step = -1, matching
-## fill_ghost_points_polynomial!, which feeds y_centered[end - k + 1].
-## ===========================================================================
-
-const BC_GUARD_K = Ref(1.0) # carefully measured, 20k random signals, flat optimum
-
-"""
-Stencil traversal helper. Points are read as
-
-    y[base], y[base+step], ..., y[base+step*(ns-1)]
-
-Left boundary:  base = 1,     step = +1
-Right boundary: base = n_dim, step = -1
-
-Returns (lo, hi, hi-lo, max|y|) over the stencil.
-"""
-@inline function bc_stencil_range(y, base::Int, step::Int, ns::Int, ::Type{T}) where {T}
-    lo = typemax(T); hi = typemin(T); amax = zero(T)
-    @inbounds for d in 0:ns-1
-        v = y[base + step*d]
-        lo = min(lo, v); hi = max(hi, v); amax = max(amax, abs(v))
-    end
-    return lo, hi, hi - lo, amax
-end
-
-
-"""
-Single entry point for the :detect decision.
-
-    G          ghost matrix, (ng, ns) -- only size(G, 2) is used
-    y          mean-centered slice
-    base, step side selector: left is (1, +1), right is (n_dim, -1)
-    n_avail    points available in the slice (= n_dim)
-    num_ghost  ghost points actually filled (= eqs-1); unused by :diff
-    hd         grid spacing in this dimension; :legacy only
-
-Window width is k+3, giving three overlapping Delta^k windows: one on the
-stencil the extension uses, two just inside it. Widening makes the test
-stricter, since the verdict is a max over windows.
-"""
-@inline function bc_accept_polynomial(::Type{T}, G, y, base::Int, step::Int,
-                                      n_avail::Int, num_ghost::Int,
-                                      hd::T, workspace) where {T}
-    k = size(G, 2)
-    n_avail < k + 1 && return false
-    return bc_guard_diff(T, y, base, step, min(n_avail, k + 3), k,
-                         T(BC_GUARD_K[]))
-end
-
-const BC_W4 = (1.0, -4.0, 6.0, -4.0, 1.0)
-const BC_W6 = (1.0, -6.0, 15.0, -20.0, 15.0, -6.0, 1.0)
-const BC_W8 = (1.0, -8.0, 28.0, -56.0, 70.0, -56.0, 28.0, -8.0, 1.0)
-
-@inline function _bc_diff_scan(::Type{T}, y, base::Int, step::Int, nwin::Int,
-                               W::NTuple{M,AbstractFloat}, tol) where {T,M}
-    k = M - 1
-    Tacc = promote_type(T, Float64)
-    @inbounds for start in 0:(nwin - k - 1)
-        s = zero(Tacc)
-        for d in 0:k
-            s = muladd(Tacc(W[d+1]), Tacc(y[base + step*(start + k - d)]), s)
-        end
-        abs(s) > tol && return false
-    end
-    return true
-end
-
-@inline function _bc_diff_generic(::Type{T}, y, base::Int, step::Int,
-                                  nwin::Int, k::Int, tol) where {T}
-    Tacc = promote_type(T, Float64)
-    @inbounds for start in 0:(nwin - k - 1)
-        s = zero(Tacc); c = 1; sgn = 1
-        for j in 0:k
-            s += Tacc(sgn * c) * Tacc(y[base + step*(start + k - j)])
-            c = div(c * (k - j), j + 1)
-            sgn = -sgn
-        end
-        abs(s) > tol && return false
-    end
-    return true
-end
-
-"""
-Difference test. Delta^k annihilates exactly the space the ghost extension
-reproduces (degree < k), so |Delta^k y| is its leading residual. Accepted
-when that residual stays below `kappa` times the local data range, over
-every window of k+1 consecutive points in the stencil.
-
-Weights for k = 4, 6, 8 are compile-time constants; other k falls back to a
-binomial recurrence. Allocation-free on every path. Accumulation is in
->= Float64 so the test does not degrade at Float32 for wide stencils.
-"""
-@inline function bc_guard_diff(::Type{T}, y, base::Int, step::Int,
-                               nwin::Int, k::Int, kappa::T) where {T}
-    nwin < k + 1 && return false
-    Tacc = promote_type(T, Float64)
-    lo, hi, rng, amax = bc_stencil_range(y, base, step, nwin, T)
-    tol = Tacc(kappa) * Tacc(rng) +
-          Tacc(eps(T)) * Tacc(amax) * Tacc(1 << min(k, 30))
-    k == 8 && return _bc_diff_scan(T, y, base, step, nwin, BC_W8, tol)
-    k == 6 && return _bc_diff_scan(T, y, base, step, nwin, BC_W6, tol)
-    k == 4 && return _bc_diff_scan(T, y, base, step, nwin, BC_W4, tol)
-    return _bc_diff_generic(T, y, base, step, nwin, k, tol)
-end
-
-
 """
     apply_boundary_conditions_for_dim!(...)
 
 Apply boundary conditions along one dimension. Fills ghost points on both
 ends.
 
-Only the first (or last) `m = min(n_dim, max(ns+3, eqs))` samples along the
-line are touched: `ns+3` is the widest window the guard reads, `eqs` covers
-the Gaussian-fallback fit. The slice buffer holds those `m` values in
-increasing index order on both sides, so the right-hand path indexes from
-`end` exactly as before.
+Only the first (or last) `m = min(n_dim, max(ns + 3, eqs))` samples along the
+line are touched, where `ns` is the width of the narrow ghost rule: the
+`:detect` choice and the wide rule need at most `ns + 3` of them, and the fit
+for the Gaussian kernel at most `eqs`. The slice buffer holds those `m` values
+in increasing index order on both sides, so the right-hand path indexes from
+`end`.
 
 Mean-centering uses the mean of that window rather than of the whole line.
 Ghost matrix rows sum to 1, so the choice of offset is mathematically
@@ -347,18 +227,18 @@ function apply_boundary_conditions_for_dim!(c::AbstractArray{T,N}, vs::AbstractA
 
     ghost_matrix = UG ? nothing : get_polynomial_ghost_coeffs(:not_used, kernel_type)
     n_dim        = size(vs, dim)
-    # the matrix for data that pass the :detect test; the test looks at ghost_matrix
+    # the polynomial rule of :detect; its noise estimate has the order of ghost_matrix
     detect_matrix = UG ? nothing :
         detect_ghost_matrix(ghost_matrix, GHOST_MATRICES[GHOST_WIDTHS[kernel_type].wide],
                             n_dim)
     n_interior   = UG ? eqs : size(ghost_matrix, 2)
     few_points   = n_dim < n_interior
-    num_ghost    = eqs - 1
-    hd           = h[dim]
+    # the constants of the :detect choice
+    test         = UG ? nothing : DetectTest(kernel_type, T)
 
-    # Window actually read: guard needs n_interior+3, which also covers the wide
-    # matrix, the Gaussian fit needs up to eqs, the linear/quadratic matrices
-    # need <= 3.
+    # The window that is read: the :detect choice needs n_interior + 3 values, which also
+    # covers the wide matrix, the Gaussian fit needs up to eqs, and the linear and quadratic
+    # matrices need at most 3.
     m = min(n_dim, max(n_interior + 3, eqs))
 
     # slice_offset[j] is a step of (j-1) along dim; only m are needed now.
@@ -394,19 +274,16 @@ function apply_boundary_conditions_for_dim!(c::AbstractArray{T,N}, vs::AbstractA
         end
 
         bcL = kernel_boundary_condition[1]
-        use_polynomial_left = if few_points || UG
-            false
-        elseif bcL === :poly
-            true
-        elseif bcL === :detect
-            bc_accept_polynomial(T, ghost_matrix, slice_view, 1, 1,
-                                 m, num_ghost, hd, workspace)
-        else
-            false
-        end
-
-        if use_polynomial_left
-            bc_matrix = bcL === :detect ? detect_matrix : ghost_matrix
+        if !(few_points || UG) && (bcL === :poly || bcL === :detect)
+            if bcL === :poly
+                bc_matrix = ghost_matrix
+            elseif m <= n_interior
+                # the tested difference needs one value more than the polynomial
+                bc_matrix = LINEAR_GHOST_MATRIX
+            else
+                ratios = _line_ratios(test, j -> slice_view[j], m)
+                bc_matrix = _rule_matrix(_choose_rule(ratios...), detect_matrix)
+            end
             fill_ghost_points_polynomial!(c, idx, c_offset_view, bc_matrix, y_mean,
                                           slice_view, :left, eqs, workspace)
         elseif UG
@@ -449,19 +326,16 @@ function apply_boundary_conditions_for_dim!(c::AbstractArray{T,N}, vs::AbstractA
         end
 
         bcR = kernel_boundary_condition[2]
-        use_polynomial_right = if few_points || UG
-            false
-        elseif bcR === :poly
-            true
-        elseif bcR === :detect
-            bc_accept_polynomial(T, ghost_matrix, slice_view, m, -1,
-                                 m, num_ghost, hd, workspace)
-        else
-            false
-        end
-
-        if use_polynomial_right
-            bc_matrix = bcR === :detect ? detect_matrix : ghost_matrix
+        if !(few_points || UG) && (bcR === :poly || bcR === :detect)
+            if bcR === :poly
+                bc_matrix = ghost_matrix
+            elseif m <= n_interior
+                # the tested difference needs one value more than the polynomial
+                bc_matrix = LINEAR_GHOST_MATRIX
+            else
+                ratios = _line_ratios(test, j -> slice_view[m+1-j], m)
+                bc_matrix = _rule_matrix(_choose_rule(ratios...), detect_matrix)
+            end
             fill_ghost_points_polynomial!(c, idx, c_offset_view, bc_matrix, y_mean,
                                           slice_view, :right, eqs, workspace)
         elseif UG

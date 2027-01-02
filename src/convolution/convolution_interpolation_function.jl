@@ -30,10 +30,9 @@ handling.
   Every kernel works on a nonuniform grid except `:a5` and `:a7`, which raise an error
   there. The interpolant is then C¹ with `:a3` and `:a4`, C² with `:b5`, C³ with `:b7`, C⁴
   with `:b9` and `:c7`, C⁵ with `:c9` and C⁸ with `:c13`. On fine nonuniform grids `:b7` and
-  `:b9` usually give more accurate values than `:c7` and `:c9`, which are smoother. The
-  weights of `:b11` and `:b13` are projected onto each interval, which makes them slower to
-  construct, and their derivatives jump at the knots, by about as much as the error of the
-  derivative itself.
+  `:b9` usually give more accurate values than `:c7` and `:c9`, which are smoother.
+  `:b11` and `:b13` are still accepted there, but `:c13` is the better choice: it is more
+  accurate and faster to construct, and its derivatives are continuous.
 - `fast::Bool=true`: Store the integral tails of antiderivatives at construction, so that
   every evaluation stays O(1). With `fast=false`, antiderivatives are summed over all
   coefficients at every evaluation (O(data) per evaluation, no stored tails), which avoids
@@ -51,10 +50,13 @@ handling.
   the grid decide: `:detect` on a uniform grid, and on a nonuniform grid `:kernel`, the
   kernel's own extrapolation, which is the only rule there. The options on uniform grids
   are below; giving one on a nonuniform grid is an error.
-  - `:detect` tests every line of data at each end. Where the data are smooth enough, the
-    ghost values extrapolate a polynomial of a higher degree than the kernel reproduces, so
-    the error at the ends approaches that of the interior as the grid is refined. Elsewhere
-    it uses `:linear`.
+  - `:detect` chooses between three rules for every line of data, at each end: a polynomial
+    of a higher degree than the kernel reproduces, `:quadratic` and `:linear`. It estimates
+    the error of each rule from differences of the data and takes the smallest. Smooth data
+    get the polynomial, so the error at the ends approaches that of the interior as the
+    grid is refined. Where the data are noisy, or jump, it takes one of the other two, which
+    amplify noise less. Edges and corners in two or more dimensions follow the lines of data
+    that they are extrapolated from.
   - `:poly` always extrapolates a polynomial, for `:a4` and the `b` kernels of a lower
     degree than `:detect` does. It keeps the order of the kernel up to the ends, but for
     these kernels usually with a larger error there.

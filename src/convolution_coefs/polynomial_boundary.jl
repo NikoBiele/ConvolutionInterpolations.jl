@@ -52,12 +52,12 @@ const QUADRATIC_GHOST_MATRIX = GHOST_MATRICES[3]
 How many data values the polynomial ghost rule of each kernel reads, on a uniform grid.
 
 - `narrow`: the rule of `bc = :poly`, wide enough to keep the order of the kernel up to the
-  boundary. The scattered fit uses it too, and the test of `bc = :detect` looks at
+  boundary. The scattered fit uses it too, and `bc = :detect` estimates the noise from
   differences of this order.
-- `wide`: the rule of `bc = :detect` where the data pass the test and the axis has enough
-  values. For a kernel of order `n`, more than `n` values make the error of the ghost points
-  vanish faster than the error of the kernel itself, so that the error at the boundary
-  approaches that of the interior as the grid is refined.
+- `wide`: the polynomial rule of `bc = :detect`, where the axis has enough values. For a
+  kernel of order `n`, more than `n` values make the error of the ghost points vanish
+  faster than the error of the kernel itself, so that the error at the boundary approaches
+  that of the interior as the grid is refined.
 
 Wider rules amplify noise in the data more.
 
@@ -108,9 +108,9 @@ end
 """
     detect_ghost_matrix(narrow::Matrix{Int}, wide::Matrix{Int}, n::Int)
 
-The ghost matrix `bc = :detect` applies to data that pass its test, on an axis with `n` data
-values: the wide matrix of the kernel where there are enough values for it, and otherwise
-the narrow one.
+The ghost matrix of the polynomial rule of `bc = :detect`, on an axis with `n` data values:
+the wide matrix of the kernel where there are enough values for it, and otherwise the narrow
+one.
 
 See also: `GHOST_WIDTHS`.
 """

@@ -26,8 +26,8 @@ function _lazy_side_rule(bc::Symbol, narrow::Matrix{Int}, wide::Matrix{Int}, n::
         return LINEAR_GHOST_MATRIX, false, size(LINEAR_GHOST_MATRIX, 2)
     elseif bc === :quadratic
         return QUADRATIC_GHOST_MATRIX, false, size(QUADRATIC_GHOST_MATRIX, 2)
-    # eager falls back to the linear matrix
-    elseif few_points
+    # eager falls back to the linear matrix; the test of :detect needs one value more
+    elseif few_points || (bc === :detect && n == size(narrow, 2))
         return LINEAR_GHOST_MATRIX, false, size(LINEAR_GHOST_MATRIX, 2)
     elseif bc === :poly
         return narrow, false, size(narrow, 2)
@@ -40,29 +40,87 @@ function _lazy_side_rule(bc::Symbol, narrow::Matrix{Int}, wide::Matrix{Int}, n::
     end
 end
 
-# Eager's :detect decision for one line: the m values nearest the boundary, in increasing
-# index order as eager stores its slice, mean-centered exactly as eager centers them, then
-# the same guard. `inward(p)` is the value p steps from the boundary (p = 1 at the boundary
-# itself), and `poly` the kernel's narrow matrix.
-function _lazy_detect(slice::Vector{T}, inward, m::Int, left::Bool, poly::AbstractMatrix,
-                      eqs::Int) where {T}
+# The constants of the `:detect` choice as compile-time constants, so evaluation does no
+# Dict lookup. A kernel without ghost points has none, and gets those of `:a3`, which are
+# never used.
+@generated function _lazy_detect_test(::Val{kernel}, ::Type{T}) where {kernel,T}
+    known = haskey(GHOST_WIDTHS, kernel) ? kernel : :a3
+    weights = DETECT_WEIGHTS[known]
+    growth = 1 << min(length(weights) - 1, 30)
+    A = promote_type(T, Float64)
+    return :(DetectTest{$A}($weights, $A($(DETECT_NOISE_FACTORS[known])),
+                            $A(eps(T)) * $A($growth)))
+end
+
+# How much the polynomial ghost rule of a kernel can amplify noise, as a compile-time
+# constant
+@generated function _lazy_amplification(::Val{kernel}) where {kernel}
+    return Float32(get(GHOST_AMPLIFICATION, kernel, 1.0))
+end
+
+# The ratios that decide the ghost rule of one line, from the m values nearest the boundary,
+# read in increasing index order as eager stores its slice and mean-centered exactly as
+# eager centers them. `inward(p)` is the value p steps from the boundary (p = 1 at the
+# boundary itself).
+@inline function _lazy_judge(slice::Vector{T}, inward::F, m::Int, left::Bool,
+                             test) where {T,F}
     length(slice) < m && resize!(slice, m)                # grown on first use only
-    for j in 1:m
-        # left: j steps inward; right: the last m values, entry j lies m − j + 1 steps from
-        # the boundary
-        slice[j] = left ? inward(j) : inward(m - j + 1)
-    end
     # eager's mean: sequential sum, then divide
     y_mean = zero(T)
     for j in 1:m
-        y_mean += slice[j]
+        # left: j steps inward; right: the last m values, entry j lies m - j + 1 steps from
+        # the boundary
+        p = left ? j : m - j + 1
+        value = inward(p)
+        @inbounds slice[p] = value
+        y_mean += value
     end
     y_mean /= m
     for j in 1:m
-        slice[j] -= y_mean
+        @inbounds slice[j] -= y_mean
     end
-    return bc_accept_polynomial(T, poly, view(slice, 1:m), left ? 1 : m, left ? 1 : -1,
-                                m, eqs - 1, one(T), nothing)
+    return _line_ratios(test, j -> @inbounds(slice[j]), m)
+end
+
+# Judge the lines of data along axis `d` that a boundary cell needs on one side, and store
+# their ratios with those of the lines through ghost points, in the layout of `LineRatios`:
+# along every axis, index 1 stands for the ghost points on the left, index 2 for the first
+# of the `judged` lines, and the last index for the ghost points on the right. `spans` holds
+# per axis how many lines the ghost points on the left and on the right are extrapolated
+# from, and zero where the stencil has none.
+function _lazy_judge_lines!(noise::Vector{Float32}, quadratic::Vector{Float32}, judge::F,
+                            judged::NTuple{N,UnitRange{Int}},
+                            spans::NTuple{N,Tuple{Int,Int}}) where {N,F}
+    sizes = ntuple(e -> length(judged[e]) + 2, Val(N))
+    steps = ntuple(e -> prod(k -> sizes[k], 1:e-1; init=1), Val(N))
+    total = prod(sizes)
+    if length(noise) < total                              # grown on first use only
+        resize!(noise, total)
+        resize!(quadratic, total)
+    end
+    for J in CartesianIndices(judged)
+        position = 1 + sum(ntuple(e -> (J[e] - first(judged[e]) + 1) * steps[e], Val(N)))
+        ratios = judge(J)
+        @inbounds noise[position] = ratios[1]
+        @inbounds quadratic[position] = ratios[2]
+    end
+    for e in 1:N
+        left, right = spans[e]
+        before = steps[e]
+        for k in 1:div(total, before * sizes[e])
+            offset = (k - 1) * before * sizes[e]
+            if left > 0
+                _largest_slice!(noise, offset, before, 1, 2:left+1)
+                _largest_slice!(quadratic, offset, before, 1, 2:left+1)
+            end
+            if right > 0
+                lines = sizes[e]-right:sizes[e]-1
+                _largest_slice!(noise, offset, before, sizes[e], lines)
+                _largest_slice!(quadratic, offset, before, sizes[e], lines)
+            end
+        end
+    end
+    return steps
 end
 
 """
@@ -74,7 +132,9 @@ local patch, then the ghosts are filled axis by axis (1 to N) with `_compensated
 eager's term order, so each ghost is computed once, and a value outside the domain in
 several axes is formed from the rounded ghosts of the lower axes, bit for bit as in
 `create_convolutional_coefs`. Each line takes eager's ghost rule (`_lazy_side_rule`),
-including the per-line :detect decision (`_lazy_detect`) and the linear rule on short axes.
+including the choice of :detect and the linear rule on short axes. A line through ghost
+points is judged by the data lines it is extrapolated from, as in eager
+(`_lazy_judge_lines!`).
 Only the lines the stencil needs are filled: in the pass of axis d, the lower axes range
 over the stencil, the higher axes over the patch inside the domain.
 
@@ -107,6 +167,10 @@ function _lazy_fill_patch(itp::ConvolutionInterpolation{T,N}, pos::NTuple{N,Int}
     rule_right = ntuple(d -> _lazy_axis_rule(itp.bc[d][2], periodic[d], matrices[d]...,
                                              n[d], eqs[d]), Val(N))
 
+    # the constants of the :detect choice for the kernel of every axis
+    tests = ntuple(d -> _lazy_detect_test(Val(ksym[d]), T), Val(N))
+    amplifications = ntuple(d -> _lazy_amplification(Val(ksym[d])), Val(N))
+
     # patch box per axis: the stencil, widened to the interior values the ghost rules read
     lo = ntuple(d -> s_hi[d] > n[d] ? min(s_lo[d], n[d] - rule_right[d][3] + 1) : s_lo[d],
                 Val(N))
@@ -115,8 +179,10 @@ function _lazy_fill_patch(itp::ConvolutionInterpolation{T,N}, pos::NTuple{N,Int}
     stride = ntuple(d -> prod(e -> len[e], 1:d-1; init=1), Val(N))   # column-major strides
     # the patch, stored column-major, and the :detect slice: scratch vectors of this task,
     # found with a single lookup (never shared between tasks)
-    buf, slice = get!(() -> (T[], T[]), task_local_storage(),
-                      (:ConvolutionInterpolations_scratch, T))::Tuple{Vector{T},Vector{T}}
+    buf, slice, noise, quadratic = get!(
+        () -> (T[], T[], Float32[], Float32[]), task_local_storage(),
+        (:ConvolutionInterpolations_scratch, T)
+    )::Tuple{Vector{T},Vector{T},Vector{Float32},Vector{Float32}}
     length(buf) < prod(len) && resize!(buf, prod(len))    # grown on first use only
     # patch position of data index I
     lin(I) = 1 + sum(ntuple(d -> (I[d] - lo[d]) * stride[d], Val(N)))
@@ -134,7 +200,6 @@ function _lazy_fill_patch(itp::ConvolutionInterpolation{T,N}, pos::NTuple{N,Int}
         # the stencil doesn't reach this side
         (left ? s_lo[d] < 1 : s_hi[d] > n[d]) || continue
         matrix, detect, reach = left ? rule_left[d] : rule_right[d]  # the side's ghost rule
-        linear = LINEAR_GHOST_MATRIX                      # :detect's rejection matrix
         # ghost positions along d in the stencil
         ghosts = left ? (s_lo[d]:0) : ((n[d] + 1):s_hi[d])
         sd = stride[d]                                    # patch step along d
@@ -142,29 +207,84 @@ function _lazy_fill_patch(itp::ConvolutionInterpolation{T,N}, pos::NTuple{N,Int}
         # domain (all of the patch along a periodic axis)
         lines = CartesianIndices(ntuple(e -> e < d ? (s_lo[e]:s_hi[e]) :
                                              e == d ? (lo[e]:lo[e]) : inside[e], Val(N)))
-        for J in lines
-            # patch position of the line at lo[d]
-            base = lin(Tuple(J))
-            # interior value p of this line (p = 1 at the boundary, increasing inward)
-            inward(p) = @inbounds buf[base + ((left ? p : n[d] - p + 1) - lo[d]) * sd]
-            # :detect: eager's per-line decision
-            g = if detect
-                # the test looks at the kernel's narrow matrix
-                accepted = _lazy_detect(slice, inward, reach, left, matrices[d][1], eqs[d])
-                accepted ? matrix : linear
+        if !detect
+            for J in lines
+                _lazy_fill_line!(buf, lin(Tuple(J)) - lo[d] * sd, sd, left, n[d], ghosts,
+                                 matrix)
+            end
+            continue
+        end
+
+        # :detect: judge the lines of data that the stencil reads or that its ghost points
+        # on the lower axes are extrapolated from
+        spans = ntuple(Val(N)) do e
+            if e >= d || periodic[e] || eqs[e] == 1
+                (0, 0)
             else
-                matrix
+                (s_lo[e] < 1 ? size(rule_left[e][1], 2) : 0,
+                 s_hi[e] > n[e] ? size(rule_right[e][1], 2) : 0)
             end
-            ns = size(g, 2)                               # interior values per ghost
-            for gpos in ghosts
-                # ghost number: 1 next to the boundary
-                row = left ? 1 - gpos : gpos - n[d]
-                value = _compensated_row_dot(g, row, inward, ns, T)
-                @inbounds buf[base + (gpos - lo[d]) * sd] = value
+        end
+        judged = ntuple(Val(N)) do e
+            if e == d
+                lo[e]:lo[e]
+            elseif e > d
+                inside[e]
+            elseif periodic[e]
+                s_lo[e]:s_hi[e]
+            else
+                first_line = max(s_lo[e], 1)
+                last_line = min(s_hi[e], n[e])
+                spans[e][1] > 0 && (last_line = max(last_line, spans[e][1]))
+                spans[e][2] > 0 && (first_line = min(first_line, n[e] - spans[e][2] + 1))
+                first_line:last_line
             end
+        end
+        test = tests[d]
+        function judge(J)
+            base = lin(Tuple(J)) - lo[d] * sd
+            inward(p) = @inbounds buf[base + (left ? p : n[d] - p + 1) * sd]
+            return _lazy_judge(slice, inward, reach, left, test)
+        end
+        steps = _lazy_judge_lines!(noise, quadratic, judge, judged, spans)
+        # the linear and quadratic rule, which read up to 3 values, hardly amplify noise
+        amplification = ntuple(
+            e -> map(span -> span > 3 ? amplifications[e] : 1.0f0, spans[e]), Val(N))
+        for J in lines
+            # the judgement of this line, and how much its noise is amplified already
+            position = 1
+            amplified = 1.0f0
+            for e in 1:N
+                if J[e] < first(judged[e])
+                    amplified *= amplification[e][1]
+                elseif J[e] > last(judged[e])
+                    position += (length(judged[e]) + 1) * steps[e]
+                    amplified *= amplification[e][2]
+                else
+                    position += (J[e] - first(judged[e]) + 1) * steps[e]
+                end
+            end
+            rule = @inbounds _choose_rule(noise[position] * amplified, quadratic[position])
+            _lazy_fill_line!(buf, lin(Tuple(J)) - lo[d] * sd, sd, left, n[d], ghosts,
+                             _rule_matrix(rule, matrix))
         end
     end
     return buf, lo, stride
+end
+
+# Fill the ghost positions `ghosts` of one line of a patch with a ghost matrix. Data index i
+# of the line lies at position `base + i * step`, on an axis of `n` data values.
+@inline function _lazy_fill_line!(buf::Vector{T}, base::Int, step::Int, left::Bool, n::Int,
+                                  ghosts::UnitRange{Int}, matrix::Matrix{Int}) where {T}
+    # interior value p of this line (p = 1 at the boundary, increasing inward)
+    inward(p) = @inbounds buf[base + (left ? p : n - p + 1) * step]
+    for i in ghosts
+        # ghost number: 1 next to the boundary
+        row = left ? 1 - i : i - n
+        value = _compensated_row_dot(matrix, row, inward, size(matrix, 2), T)
+        @inbounds buf[base + i * step] = value
+    end
+    return nothing
 end
 
 # Eager's ghost rule for one side of one axis, as `_lazy_side_rule` returns it. A periodic

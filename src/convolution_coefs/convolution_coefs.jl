@@ -1,5 +1,6 @@
 include("create_convolutional_coefs.jl")
 include("polynomial_boundary.jl")
+include("detect_rule.jl")
 include("blocked_boundary.jl")
 include("nonuniform_ghost.jl")
 include("helpers.jl")

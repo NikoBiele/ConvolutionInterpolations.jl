@@ -172,8 +172,6 @@ Nonuniform grids:
 | `:n5`  | 5      | C²         | 0..2             | 6th order   | 10ᴺ     |
 | `:n7`  | 7      | C³         | 0..3             | 8th order   | 10ᴺ     |
 | `:n9`  | 9      | C⁴         | 0..4             | 10th order  | 12ᴺ     |
-| `:b11` | 11     | C⁰         | 0..5             | 12th order  | 16ᴺ     |
-| `:b13` | 13     | C⁰         | 0..7             | 14th order  | 18ᴺ     |
 | `:c7`  | 7      | C⁴         | 0..4             | 8th order   | 10ᴺ     |
 | `:c9`  | 9      | C⁵         | 0..5             | 10th order  | 12ᴺ     |
 | `:c13` | 13     | C⁸         | 0..8             | 14th order  | 16ᴺ     |
@@ -182,7 +180,7 @@ Nonuniform grids:
 
 `:c7`, `:c9` and `:c13` also have closed-form weights, and they keep the same order and continuity on uniform and nonuniform grids. `:c7` and `:c9` use the same stencils as `:n7` and `:n9` and have one more continuous derivative. In return, `:n7` and `:n9` usually give more accurate values on fine nonuniform grids.
 
-The weights of `:b11` and `:b13` are instead computed for each interval on its own, so the derivatives of the interpolant jump from one interval to the next. The jumps are about as large as the error of the derivative and shrink with it as the grid is refined.
+`:b11` and `:b13` are still accepted on nonuniform grids, but `:c13` is the better choice: it is more accurate and faster to construct, and its derivatives are continuous.
 
 All these kernels work best when the spacing changes gradually. Where it changes abruptly, noise in the data is amplified, and more so the wider the kernel, so `:a4` or `:b5` is the safer choice there.
 
@@ -197,9 +195,10 @@ The default kernel depends on the grid and the dimension. On uniform grids it is
 - **Use `:a0`, `:a1` or `:a3` in high dimensions**: evaluation time of narrower kernels scales better with dimension
 - **Use a `b` or `c` kernel for Hessians and Laplacians**: second derivatives need `:b5` or wider, the `a` kernels stop at the first
 - **Try `:c7` on uniform grids in 3D**: evaluates about as fast as `:b5`, with values about as accurate as `:b7`
-- **Try `:c9` for smooth data on fine uniform grids**: evaluates about as fast as `:b7` with smaller errors, but amplifies noise more at the boundaries
-- **Use `:c13` for very smooth data and high accuracy**: 14th order on every grid, most useful with `BigFloat`; the widest `c` kernel, and the most sensitive to noise
+- **Try `:c9` for smooth data on fine uniform grids**: evaluates about as fast as `:b7` with smaller errors
+- **Use `:c13` for very smooth data and high accuracy**: 14th order on every grid, most useful with `BigFloat`; the widest `c` kernel
 - **Use a `c` kernel for continuous high derivatives on nonuniform grids**: continuous up to the 4th, 5th and 8th derivative with `:c7`, `:c9` and `:c13`
+- **Keep the default boundaries, `bc = :detect`**: a high-order rule for smooth data, a quadratic or linear one where the data are noisy
 - **Any precision works out of the box**: `Float32` and `BigFloat` interpolants use the exact kernel coefficients rounded to their own precision
 - **Orthogonal grids assumption**: the separable kernel design requires mutually orthogonal grid axes
 - **Use `fit_scattered` for scattered data**: an exact fit on a grid, ready for `convolution_interpolation`

@@ -24,8 +24,8 @@
     nonuniform_b_params(degree::Symbol) -> (M_eqs, p_deg)
 
 Return the parameters of a kernel that takes per-interval weight tables on a nonuniform
-grid, a b-series kernel or one of the closed-form kernels `:n4`, `:n5`, `:n7`, `:n9`, `:c7`
-and `:c9`:
+grid, a b-series kernel or one of the closed-form kernels `:n4`, `:n5`, `:n7`, `:n9`, `:c7`,
+`:c9` and `:c13`:
 - `M_eqs`: number of piecewise pieces (= support radius)
 - `p_deg`: polynomial degree of the kernel
 """
@@ -36,6 +36,7 @@ function nonuniform_b_params(degree::Symbol)
     degree == :n9  && return (6,  9)
     degree == :c7  && return (5,  7)
     degree == :c9  && return (6,  9)
+    degree == :c13 && return (8, 13)
     degree == :b11 && return (8, 11)
     degree == :b13 && return (9, 13)
     error("nonuniform_b_params: unsupported kernel $degree")
@@ -286,8 +287,8 @@ end
     precompute_nonuniform_b_all(knots, degree, derivative=0)
 
 Precompute the weight tables of ALL intervals of a 1D nonuniform grid: in closed form for
-`:n4`, `:n5`, `:n7` and `:n9` (see `_knot_weight_tables!`), and by projection for the `b`
-kernels (see `_b_weight_tables!` for the arithmetic).
+the kernels in `KNOT_DERIVATIVES` (see `_knot_weight_tables!`), and by projection for the
+`b` kernels (see `_b_weight_tables!` for the arithmetic).
 
 # Arguments
 - `knots`: original (unexpanded) knot vector

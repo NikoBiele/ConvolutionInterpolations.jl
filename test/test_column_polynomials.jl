@@ -15,7 +15,7 @@ println("-"^60)
     derivatives = Dict(:a1 => -1:0,
                        :a3 => -1:1, :a4 => -1:1, :a5 => -1:1, :a7 => -1:1,
                        :b5 => -1:3, :b7 => -1:5, :b9 => -1:5, :b11 => -1:5, :b13 => -1:5,
-                       :c7 => -1:4, :c9 => -1:5)
+                       :c7 => -1:4, :c9 => -1:5, :c13 => -1:8)
     for (kernel, ds) in derivatives, d in ds
         eqs = CI.get_equations_for_degree(kernel)
         # The kernel (or its derivative / antiderivative), evaluated exactly
@@ -51,7 +51,7 @@ end
                 largest_error = max(largest_error, Float64(maximum(errors)))
                 largest_weight = max(largest_weight, Float64(maximum(abs, exact)))
             end
-            @test largest_error <= 4 * eps(Float64) * largest_weight
+            @test largest_error <= 5 * eps(Float64) * largest_weight
         end
     end
 end

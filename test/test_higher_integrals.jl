@@ -29,7 +29,8 @@ end
 
 # Highest integral order per kernel (m − 1 must not exceed the kernel's vanishing moments)
 const max_orders = Dict(:a0 => 2, :a1 => 2, :a3 => 4, :a4 => 4, :a5 => 4, :a7 => 4,
-                        :b5 => 6, :b7 => 8, :b9 => 8, :b11 => 8, :b13 => 8)
+                        :b5 => 6, :b7 => 8, :b9 => 8, :b11 => 8, :b13 => 8,
+                        :c7 => 8, :c9 => 10, :c13 => 14)
 
 println("    - exactness on reproduced data, all kernels and orders")
 @testset "Higher integrals: exact on reproduced data" begin

@@ -13,7 +13,8 @@ function kernel_panel!(position, title, kernels, x_data, x_fine)
     lines!(ax, x_fine, test_function.(x_fine); color = :black, linewidth = 2,
            label = "True function")
     # the strongest color goes to the last kernel, whose curve lies on top
-    palette = [Makie.wong_colors()[1:6]; Makie.RGBAf(0.6, 0.6, 0.6, 1.0)]
+    palette = [Makie.wong_colors()[1:6]; Makie.RGBAf(0.6, 0.6, 0.6, 1.0);
+               Makie.RGBAf(0.55, 0.35, 0.2, 1.0)]
     colors = reverse(palette[1:length(kernels)])
     for (color, kernel) in zip(colors, kernels)
         itp = convolution_interpolation(x_data, y_data; kernel)
@@ -30,7 +31,7 @@ function kernel_figure()
     kernel_panel!(fig[1, 1], "Lower order kernels", (:a0, :a1, :a3, :a4, :a5, :a7),
                   x_data, x_fine)
     kernel_panel!(fig[1, 2], "Higher order kernels",
-                  (:b5, :b7, :b9, :b11, :b13, :c7, :c9), x_data, x_fine)
+                  (:b5, :b7, :b9, :b11, :b13, :c7, :c9, :c13), x_data, x_fine)
     return fig
 end;
 

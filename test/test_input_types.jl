@@ -30,7 +30,8 @@ Base.getindex(v::ShiftedVector, i::Int) = v.data[i + 6]
 
     @testset "too few knots on a nonuniform grid" begin
         println("    - too few knots on a nonuniform grid...")
-        for (kernel, needed) in ((:b5, 6), (:b7, 8), (:b9, 10), (:b11, 12), (:b13, 14))
+        for (kernel, needed) in ((:b5, 6), (:b7, 8), (:b9, 10), (:b11, 12), (:b13, 14),
+                                 (:c7, 8), (:c9, 10), (:c13, 14))
             few = collect(range(0.0, 1.0, length = needed - 1)) .^ 1.2
             message = "needs at least $needed knots"
             @test_throws message convolution_interpolation(few, few .^ 2; kernel)

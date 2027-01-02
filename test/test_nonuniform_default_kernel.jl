@@ -32,7 +32,7 @@ println("-"^60)
             @test default_kernel(N, true, 2) === :b5
             @test default_kernel(N, true, 3) === :b7
             @test default_kernel(N, true, 4) === :b9
-            @test default_kernel(N, true, 5) === :b11
+            @test default_kernel(N, true, 5) === :c9
         end
         # every order up to 5 is supported by the kernel chosen for it
         limit = ConvolutionInterpolations._max_derivative_order
@@ -49,7 +49,7 @@ println("-"^60)
         x = [0.0, 0.2, 0.5, 0.6, 0.9, 1.1, 1.4, 1.6, 1.7, 2.0, 2.1, 2.4, 2.6]
         y = exp.(x)
         for (derivative, kernel) in ((0, :b5), (1, :b5), (2, :b5), (3, :b7), (4, :b9),
-                                     (5, :b11))
+                                     (5, :c9))
             itp = convolution_interpolation(x, y; derivative = derivative)
             expected = convolution_interpolation(x, y; derivative = derivative,
                                                  kernel = kernel)

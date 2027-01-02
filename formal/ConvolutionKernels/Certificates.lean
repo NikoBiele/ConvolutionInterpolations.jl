@@ -183,11 +183,20 @@ def c9Certificate : KernelCertificate where
   order := 10
   firstMoment := 10
 
+def c13Certificate : KernelCertificate where
+  name := "c13"
+  pieces := c13
+  narrowGhosts := c13NarrowGhosts
+  wideGhosts := c13WideGhosts
+  continuity := 8
+  order := 14
+  firstMoment := 14
+
 /-- The certificates of all kernels. -/
 def kernelCertificates : List KernelCertificate := [
   a1Certificate, a3Certificate, a4Certificate, a5Certificate, a7Certificate,
   b5Certificate, b7Certificate, b9Certificate, b11Certificate, b13Certificate,
-  c7Certificate, c9Certificate ]
+  c7Certificate, c9Certificate, c13Certificate ]
 
 /-! ## The ghost point matrices -/
 
@@ -200,7 +209,9 @@ def ghostCertificates : List GhostCertificate := [
   { width := 8, ghosts := ghosts8 },
   { width := 9, ghosts := ghosts9 },
   { width := 10, ghosts := ghosts10 },
-  { width := 11, ghosts := ghosts11 } ]
+  { width := 11, ghosts := ghosts11 },
+  { width := 14, ghosts := ghosts14 },
+  { width := 15, ghosts := ghosts15 } ]
 
 /-! ## What the proofs rest on
 

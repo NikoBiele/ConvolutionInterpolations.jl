@@ -1,6 +1,7 @@
 # Weight tables of the nonuniform kernels :n4, :n5, :n7 and :n9, the forms that :a4, :b5,
-# :b7 and :b9 take on a nonuniform grid. No linear system is solved: every weight is a
-# closed-form expression in the distances between knots, evaluated in plain loops.
+# :b7 and :b9 take on a nonuniform grid, and of :c7, :c9 and :c13. No linear system is
+# solved: every weight is a closed-form expression in the distances between knots, evaluated
+# in plain loops.
 #
 # Between two knots the interpolant is the polynomial of degree 2m + 1 that has the data
 # values and the first m derivatives given at both ends, with m = 1 for :n4, 2 for :n5, 3
@@ -22,7 +23,8 @@
 #
 # :c7 and :c9 start from the difference formulas of :n7 and :n9 and add multiples of the
 # divided difference on the same knots, which makes derivative m + 1 continuous as well (see
-# nonuniform_smoothing.jl). On a uniform grid they equal the uniform kernels :c7 and :c9.
+# nonuniform_smoothing.jl). :c13 does the same with m = 6, and makes derivative m + 2
+# continuous too. On a uniform grid they equal the uniform kernels :c7, :c9 and :c13.
 #
 # Derivatives are held as Taylor coefficients throughout: derivative k divided by k!.
 
@@ -36,10 +38,11 @@ const N5_HALF_CURVATURE_CENTRAL = 91//8
 
 # The kernels of nonuniform grids whose weights are tabulated per interval. :a4, :b5, :b7
 # and :b9 have become :n4, :n5, :n7 and :n9 before this is asked (`_kernels_for_grid`)
-const TABLE_KERNELS = (:n4, :n5, :n7, :n9, :c7, :c9, :b11, :b13)
+const TABLE_KERNELS = (:n4, :n5, :n7, :n9, :c7, :c9, :c13, :b11, :b13)
 
 # The number of derivatives given at the knots, for the kernels with closed-form tables
-const KNOT_DERIVATIVES = Dict(:n4 => 1, :n5 => 2, :n7 => 3, :n9 => 4, :c7 => 3, :c9 => 4)
+const KNOT_DERIVATIVES = Dict(:n4 => 1, :n5 => 2, :n7 => 3, :n9 => 4, :c7 => 3, :c9 => 4,
+                              :c13 => 6)
 
 # The middle of an interval, as a position s in [0, 1] within it
 const INTERVAL_MIDDLE = 1//2
@@ -54,6 +57,7 @@ const INTERVAL_MIDDLE = 1//2
 @inline _table_origin(::Val{:n9}) = INTERVAL_MIDDLE
 @inline _table_origin(::Val{:c7}) = INTERVAL_MIDDLE
 @inline _table_origin(::Val{:c9}) = INTERVAL_MIDDLE
+@inline _table_origin(::Val{:c13}) = INTERVAL_MIDDLE
 @inline _table_origin(::Val{:b11}) = 0//1
 @inline _table_origin(::Val{:b13}) = 0//1
 
@@ -104,7 +108,8 @@ _knot_weight_type(::Type{T}) where {T<:AbstractFloat} = T
 # `spacing[]`, and their inverses; the weights of these knots in the Taylor coefficients at
 # the knot, in the same units, one row per coefficient 1 to m and one column per knot; and
 # `series` and `inner`, which hold polynomials during the computation, `inner` only for the
-# smoothing of :c7 and :c9 (`_add_smoothing!`)
+# smoothing of :c7, :c9 and :c13 (`_add_smoothing!`), whose highest derivative is at most
+# m + 2
 struct KnotWeights{W<:AbstractFloat}
     distances::Vector{W}
     inverses::Vector{W}
@@ -117,7 +122,7 @@ end
 function KnotWeights{W}(M::Int, m::Int) where {W}
     n = 2 * M - 1
     return KnotWeights{W}(zeros(W, n), zeros(W, n), zeros(W, m, n), zeros(W, m),
-                          zeros(W, m + 2), Ref(one(W)))
+                          zeros(W, m + 3), Ref(one(W)))
 end
 
 # Distance from knot `i` of an axis to knot `idx`, in the type W. Indices below 1 and above
@@ -235,7 +240,7 @@ function _knot_weights!(weights::KnotWeights{W}, knots::AbstractVector, i::Int,
     else
         # on every knot of the work arrays
         _add_difference_formulas!(weights, center - 1, Val(m))
-        if kernel === :c7 || kernel === :c9
+        if kernel === :c7 || kernel === :c9 || kernel === :c13
             _add_smoothing!(weights, Val(m))
         end
     end
@@ -305,9 +310,9 @@ end
 """
     _knot_weight_tables!(weight_coeffs, knots, kernel, derivative, intervals)
 
-Compute the weight tables of `kernel`, one of `:n4`, `:n5`, `:n7` and `:n9`, for the
-intervals listed in `intervals` on the axis `knots` (the original knots, without ghosts) and
-store them in `weight_coeffs`; the other entries are left as they are.
+Compute the weight tables of `kernel`, one of `:n4`, `:n5`, `:n7`, `:n9`, `:c7`, `:c9` and
+`:c13`, for the intervals listed in `intervals` on the axis `knots` (the original knots,
+without ghosts) and store them in `weight_coeffs`; the other entries are left as they are.
 
 The tables have the layout of those of the `b` kernels (see `_b_weight_tables!`), with one
 row per stencil node and one column per power, but the powers are those of s - 1/2, where s

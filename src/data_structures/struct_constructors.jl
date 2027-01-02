@@ -44,7 +44,7 @@ boundary values supplied by ghost points.
 
 # Type Parameters
 - `K`: The kernel symbol (`:a3`, `:a4`, `:a5`, `:a7`, `:b5`, `:b7`, `:b9`, `:b11`, `:b13`,
-  `:c7`, `:c9`)
+  `:c7`, `:c9`, `:c13`)
 
 # Usage
 Used internally for method dispatch in `ConvolutionInterpolation` evaluation.
@@ -113,12 +113,13 @@ generated from the base coefficients at precompile time.
 | `:b13` | 13     | C¹¹        | 9      | 7                  | reproduces degree 6                      |
 | `:c7`  | 7      | C⁴         | 5      | 8                  | reproduces degree 7                      |
 | `:c9`  | 9      | C⁵         | 6      | 10                 | reproduces degree 9                      |
+| `:c13` | 13     | C⁸         | 8      | 14                 | reproduces degree 13                     |
 
 On nonuniform grids `:a3`, `:a4`, `:b5`, `:b7` and `:b9` take the forms `:n3`, `:n4`, `:n5`,
 `:n7` and `:n9`, with closed-form weights and an interpolant that is C¹, C¹, C², C³ and C⁴.
 `:b11` and `:b13` are projected per interval, so their derivatives jump at the knots. The
 `b` kernels all reproduce their full degree `p` there and converge at order `p + 1` (14 for
-`:b13`). `:c7` and `:c9` have closed-form weights there too, and keep the continuity and
+`:b13`). The `c` kernels have closed-form weights there too, and keep the continuity and
 order of the table. `:a5` and `:a7` have no nonuniform form. The supported derivative and
 antiderivative orders of each kernel on each grid type are listed in the kernel tables of
 the README and enforced by the constructors; the construction of the kernels, their

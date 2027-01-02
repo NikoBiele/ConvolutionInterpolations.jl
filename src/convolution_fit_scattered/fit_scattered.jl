@@ -425,8 +425,8 @@ function fit_scattered(points::AbstractMatrix, values::AbstractVector;
             k === :n3 || k in TABLE_KERNELS ||
                 throw(ArgumentError("nonuniform grids (grid = :adaptive or user axes) " *
                                     "require :a3 (:n3), :a4 (:n4), a :b kernel " *
-                                    "(:b5 … :b13), :c7 or :c9 on every axis; :$k is " *
-                                    "not supported."))
+                                    "(:b5 … :b13) or a :c kernel (:c7, :c9, :c13) on " *
+                                    "every axis; :$k is not supported."))
         end
         # ghost extrapolation degree
         pdeg = ntuple(d -> kernels[d] === :n3 ? 2 : nonuniform_b_params(kernels[d])[2], D)

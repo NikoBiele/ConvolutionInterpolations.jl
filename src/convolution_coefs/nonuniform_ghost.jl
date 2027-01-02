@@ -249,7 +249,7 @@ interpolation.
 # Arguments
 - `vs`: Input data values on the interior grid
 - `knots`: Tuple of knot vectors, one per dimension
-- `degrees`: Kernel symbol per dimension (`:n4`, `:n5`, `:n7`, `:n9`, `:b11`, `:b13`)
+- `degrees`: Kernel symbol per dimension, each one of `TABLE_KERNELS`
 
 # Returns
 The coefficient array, with `M_eqs` ghost points per side in every dimension, each

@@ -32,6 +32,7 @@ Supported degrees are:
     :b13 => 9,
     :c7 => 5,
     :c9 => 6,
+    :c13 => 8,
 corresponding to nearest neighbor, linear, cubic, quintic, septic,
 nonic, and higher-order kernels.
 
@@ -77,13 +78,13 @@ end
     _default_nonuniform_kernel(N, derivative)
 
 The default kernel in `N` dimensions on a grid with a nonuniform axis: `:b5` in 1-3D, `:a4`
-in 4-5D and `:a3` above, or the next wider kernel that supports the order `derivative`. All
-of them have closed-form weights except `:b11`, which order 5 needs and which is slower to
-construct. An order above 5 is refused by the constructor.
+in 4-5D and `:a3` above, or the next wider kernel that supports the order `derivative`. Order
+5 takes `:c9`, which has the stencil of `:b9` and one more continuous derivative. All of them
+have closed-form weights. An order above 5 is refused by the constructor.
 """
 function _default_nonuniform_kernel(N::Int, derivative::Int)
     if derivative > 4
-        return :b11
+        return :c9
     elseif derivative == 4
         return :b9
     elseif derivative == 3

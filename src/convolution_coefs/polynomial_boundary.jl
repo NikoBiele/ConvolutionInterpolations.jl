@@ -40,7 +40,7 @@ the data where a ghost value is computed, so the same matrices serve every preci
 `BigFloat` included.
 """
 const GHOST_MATRICES = Dict{Int,Matrix{Int}}(
-    width => _ghost_matrix(width, 9) for width in (2, 3, 4, 6, 8, 9, 10, 11))
+    width => _ghost_matrix(width, 9) for width in (2, 3, 4, 6, 8, 9, 10, 11, 14, 15))
 
 # The rules of `bc = :linear` and `bc = :quadratic`, the same for every kernel
 const LINEAR_GHOST_MATRIX = GHOST_MATRICES[2]
@@ -74,7 +74,8 @@ const GHOST_WIDTHS = Dict{Symbol,@NamedTuple{narrow::Int, wide::Int}}(
     :b11 => (narrow = 8, wide = 9),
     :b13 => (narrow = 8, wide = 9),
     :c7  => (narrow = 8, wide = 9),
-    :c9  => (narrow = 10, wide = 11))
+    :c9  => (narrow = 10, wide = 11),
+    :c13 => (narrow = 14, wide = 15))
 
 # The matrix of `bc = :poly` for every kernel that has one
 const POLYNOMIAL_GHOST_COEFFS = Dict{Symbol,Matrix{Int}}(

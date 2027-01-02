@@ -23,12 +23,12 @@ available there.
   to reflect the tensor-product cost: `:b7` in 1-2D, `:b5` in 3D, `:a4` in 4-5D and `:a3`
   above. On a grid with a nonuniform axis it is `:b5` in 1-3D, `:a4` in 4-5D and `:a3`
   above, or a wider kernel where the highest derivative order needs one: `:a4` for order
-  1, `:b5` for order 2, `:b7` for order 3, `:b9` for order 4 and `:b11` for order 5.
+  1, `:b5` for order 2, `:b7` for order 3, `:b9` for order 4 and `:c9` for order 5.
   - `a`-series: `:a0` (nearest), `:a1` (linear), `:a3` (cubic), `:a4` (cubic, 4th order),
     `:a5` (quintic), `:a7` (septic)
   - `b`-series: `:b5`, `:b7`, `:b9`, `:b11`, `:b13`
-  - `c`-series: `:c7` (septic, 8th order), `:c9` (nonic, 10th order), with the same order
-    and smoothness on every grid
+  - `c`-series: `:c7` (8th order), `:c9` (10th order), `:c13` (14th order), with the same
+    order and smoothness on every grid
   - `:n3`, `:n4`, `:n5`, `:n7`, `:n9`: the forms of `:a3`, `:a4`, `:b5`, `:b7` and `:b9` on
     a grid with a nonuniform axis; the grid picks the form, whichever name is given
 - `bc=nothing`: Boundary condition for the ghost values at the domain edges: `:detect`,
@@ -49,11 +49,12 @@ available there.
   `:b5` and 5 for `:b7`–`:b13` (see `convolution_interpolation` for the reasons, and the
   README kernel tables). On a nonuniform axis `:a3` supports none, `:a4` the first, and
   `:b5`, `:b7`, `:b9`, `:b11` and `:b13` up to 2, 3, 4, 5 and 7; those of `:b11` and `:b13`
-  jump at the knots there. On every grid the limit is 4 for `:c7` and 5 for `:c9`.
+  jump at the knots there. On every grid the limit is 4 for `:c7`, 5 for `:c9` and 8 for
+  `:c13`.
   `derivative=-m` evaluates the m-fold antiderivative, anchored at zero at the leftmost
   interior knot, up to order 2 for `:a0`/`:a1`, 4 for the other `a`-series kernels, 6 for
-  `:b5`, 8 for `:b7`–`:b13` and `:c7`, and 10 for `:c9`. Orders may be mixed per dimension,
-  e.g. `(-2, 0)` or `(-1, 1)`.
+  `:b5`, 8 for `:b7`–`:b13` and `:c7`, 10 for `:c9` and 14 for `:c13`. Orders may be mixed
+  per dimension, e.g. `(-2, 0)` or `(-1, 1)`.
 - `lazy::Union{Nothing,Bool}=nothing`: When `true`, skip ghost point expansion at
   construction time. The raw values are stored directly and ghost points are computed on the
   fly during evaluation near boundaries, with exactly the values eager expansion would
@@ -155,7 +156,8 @@ function ConvolutionInterpolation(knots::Union{AbstractVector,NTuple{N,AbstractV
             throw(ArgumentError("Nonuniform interpolation requires all kernels in all " *
                                 "dimensions to be either:\n" *
                                 "          - all from :a4 (:n4), :b5 (:n5), " *
-                                ":b7 (:n7), :b9 (:n9), :b11, :b13, :c7 and :c9,\n" *
+                                ":b7 (:n7), :b9 (:n9), :b11, :b13, :c7, :c9 and " *
+                                ":c13,\n" *
                                 "          - all :a3 (:n3) kernels,\n" *
                                 "          - all :a0 kernels or\n" *
                                 "          - all :a1 kernels.\n" *
@@ -604,7 +606,8 @@ end
 
 @generated function _build_kernel_sym(::Val{KS}, ::Val{DV}) where {KS, DV}
     N = length(KS)
-    high = any(k -> k in (:a3, :a4, :a5, :a7, :b5, :b7, :b9, :b11, :b13, :c7, :c9), KS)
+    high = any(k -> k in (:a3, :a4, :a5, :a7, :b5, :b7, :b9, :b11, :b13, :c7, :c9, :c13),
+               KS)
     low  = any(k -> k in (:a0,:a1), KS)
     keq  = allequal(KS)
     deq  = allequal(DV)

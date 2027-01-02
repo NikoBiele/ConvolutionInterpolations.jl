@@ -4,14 +4,14 @@ High-order interpolation, differentiation, integration and smoothing on discrete
 
 [![Convolution kernels](fig/convolution_interpolation_kernels.png)](fig/convolution_interpolation_kernels.png)
 
-ConvolutionInterpolations.jl interpolates data by convolution with a piecewise-polynomial kernel, from nearest-neighbour to a 13th-degree kernel that is C¹¹ smooth on uniform grids. It works on uniform and nonuniform grids in any number of dimensions. The interpolant is differentiated and integrated analytically, smoothed, or built from scattered points by fitting a grid to them, all through one interface.
+ConvolutionInterpolations.jl interpolates data by convolution with a piecewise-polynomial kernel, from nearest-neighbour to 14th-order accuracy. It works on uniform and nonuniform grids in any number of dimensions. The interpolant is differentiated and integrated analytically, smoothed, or built from scattered points by fitting a grid to them, all through one interface.
 
-- **High-order kernels**: up to 10th-order convergence on uniform grids and up to 14th on nonuniform ones
+- **High-order kernels**: up to 14th-order convergence on uniform and nonuniform grids
 - **Exact evaluation**: kernel weights computed exactly from the polynomial pieces, in any precision
 - **Fast evaluation**: allocation-free, and independent of the grid size on uniform grids
 - **Any dimension**: separable kernels, with lazy construction for large grids
-- **High-order derivatives**: up to 5th order on uniform grids and up to 7th order on nonuniform grids (≥ 2nd order convergence)
-- **Repeated integrals up to 10th order** on uniform grids, mixed per axis with derivatives, from the same samples
+- **High-order derivatives**: continuous up to the 8th on uniform and nonuniform grids
+- **Repeated integrals up to 14th order** on uniform grids, mixed per axis with derivatives, from the same samples
 - **Scattered data**: smoothing fits with automatically chosen smoothing, or exact interpolation, with derivatives and integrals
 - **Vector fields**: static vectors or matrices as values, on grids and from scattered points
 - **Vector calculus**: gradient, Hessian, Laplacian, Jacobian, divergence and curl of the interpolant
@@ -155,6 +155,7 @@ Uniform grids:
 | `:b13` | 13     | C¹¹        | -8..5            | 7th order   | 18ᴺ     |
 | `:c7`  | 7      | C⁴         | -8..4            | 8th order   | 10ᴺ     |
 | `:c9`  | 9      | C⁵         | -10..5           | 10th order  | 12ᴺ     |
+| `:c13` | 13     | C⁸         | -14..8           | 14th order  | 16ᴺ     |
 
 As a rule, derivative `k` converges at `k` orders below the convergence order in the table. The range stops where a derivative would no longer be continuous or would converge below second order.
 
@@ -175,10 +176,11 @@ Nonuniform grids:
 | `:b13` | 13     | C⁰         | 0..7             | 14th order  | 18ᴺ     |
 | `:c7`  | 7      | C⁴         | 0..4             | 8th order   | 10ᴺ     |
 | `:c9`  | 9      | C⁵         | 0..5             | 10th order  | 12ᴺ     |
+| `:c13` | 13     | C⁸         | 0..8             | 14th order  | 16ᴺ     |
 
 `:n3`, `:n4`, `:n5`, `:n7` and `:n9` are the nonuniform forms of `:a3`, `:a4`, `:b5`, `:b7` and `:b9`. The two names are interchangeable, because the grid decides which form is used. A grid with a nonuniform axis uses these forms on every axis. Their weights are given in closed form by the knots around each point, which makes them fast to construct and keeps the continuity in the table on any grid.
 
-`:c7` and `:c9` also have closed-form weights, and they keep the same order and continuity on uniform and nonuniform grids. They use the same stencils as `:n7` and `:n9` and have one more continuous derivative. In return, `:n7` and `:n9` usually give more accurate values on fine nonuniform grids.
+`:c7`, `:c9` and `:c13` also have closed-form weights, and they keep the same order and continuity on uniform and nonuniform grids. `:c7` and `:c9` use the same stencils as `:n7` and `:n9` and have one more continuous derivative. In return, `:n7` and `:n9` usually give more accurate values on fine nonuniform grids.
 
 The weights of `:b11` and `:b13` are instead computed for each interval on its own, so the derivatives of the interpolant jump from one interval to the next. The jumps are about as large as the error of the derivative and shrink with it as the grid is refined.
 
@@ -196,7 +198,8 @@ The default kernel depends on the grid and the dimension. On uniform grids it is
 - **Use a `b` or `c` kernel for Hessians and Laplacians**: second derivatives need `:b5` or wider, the `a` kernels stop at the first
 - **Try `:c7` on uniform grids in 3D**: evaluates about as fast as `:b5`, with values about as accurate as `:b7`
 - **Try `:c9` for smooth data on fine uniform grids**: evaluates about as fast as `:b7` with smaller errors, but amplifies noise more at the boundaries
-- **Use `:c7` or `:c9` for continuous high derivatives on nonuniform grids**: continuous up to the 4th and the 5th derivative
+- **Use `:c13` for very smooth data and high accuracy**: 14th order on every grid, most useful with `BigFloat`; the widest `c` kernel, and the most sensitive to noise
+- **Use a `c` kernel for continuous high derivatives on nonuniform grids**: continuous up to the 4th, 5th and 8th derivative with `:c7`, `:c9` and `:c13`
 - **Any precision works out of the box**: `Float32` and `BigFloat` interpolants use the exact kernel coefficients rounded to their own precision
 - **Orthogonal grids assumption**: the separable kernel design requires mutually orthogonal grid axes
 - **Use `fit_scattered` for scattered data**: an exact fit on a grid, ready for `convolution_interpolation`
@@ -236,7 +239,7 @@ The theoretical foundation builds on:
 
 ConvolutionInterpolations.jl was started by the author, who derived its `b` series of kernels and designed the package around them. It has since been developed in collaboration with Claude, Anthropic's AI model. Ideas were proposed and challenged in both directions, and Claude contributed substantially to the code, the tests and the documentation. The closed-form kernels for nonuniform grids, the `c` series and the Lean proofs came out of this collaboration.
 
-The author directed the project, made the final decisions, and reviewed and applied the changes himself. He is responsible for the code, the methods and the scientific content. The package is validated by its test suite, and the main properties of its kernels on uniform grids are proved in Lean, as described in [formal/README.md](formal/README.md).
+The author directed the project, made the final decisions, and reviewed the changes himself. He is responsible for the code, the methods and the scientific content. The package is validated by its test suite, and the main properties of its kernels on uniform grids are proved in Lean, as described in [formal/README.md](formal/README.md).
 
 ## License
 

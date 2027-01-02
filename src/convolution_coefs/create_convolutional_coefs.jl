@@ -191,8 +191,8 @@ ends.
 
 Only the first (or last) `m = min(n_dim, max(ns + 3, eqs))` samples along the
 line are touched, where `ns` is the width of the narrow ghost rule: the
-`:detect` choice and the wide rule need at most `ns + 3` of them, and the fit
-for the Gaussian kernel at most `eqs`. The slice buffer holds those `m` values
+`:detect` choice and the wide rule need at most `ns + 3` of them. For the
+Gaussian kernel, `ns` is `eqs`. The slice buffer holds those `m` values
 in increasing index order on both sides, so the right-hand path indexes from
 `end`.
 
@@ -225,21 +225,19 @@ function apply_boundary_conditions_for_dim!(c::AbstractArray{T,N}, vs::AbstractA
     end
     left_indices, right_indices = get_boundary_indices(size(c), dim, eqs)
 
-    ghost_matrix = UG ? nothing : get_polynomial_ghost_coeffs(:not_used, kernel_type)
-    n_dim        = size(vs, dim)
-    # the polynomial rule of :detect; its noise estimate has the order of ghost_matrix
-    detect_matrix = UG ? nothing :
-        detect_ghost_matrix(ghost_matrix, GHOST_MATRICES[GHOST_WIDTHS[kernel_type].wide],
-                            n_dim)
-    n_interior   = UG ? eqs : size(ghost_matrix, 2)
-    few_points   = n_dim < n_interior
-    # the constants of the :detect choice
-    test         = UG ? nothing : DetectTest(kernel_type, T)
-
-    # The window that is read: the :detect choice needs n_interior + 3 values, which also
-    # covers the wide matrix, the Gaussian fit needs up to eqs, and the linear and quadratic
-    # matrices need at most 3.
-    m = min(n_dim, max(n_interior + 3, eqs))
+    n_dim = size(vs, dim)
+    if UG
+        # the values that the fit for the Gaussian kernel reads
+        m = min(n_dim, eqs + 3)
+    else
+        # the possible ghost rule of both sides, and whether every line must choose
+        left_rule = _candidate_rule(kernel_boundary_condition[1], kernel_type, n_dim)
+        right_rule = _candidate_rule(kernel_boundary_condition[2], kernel_type, n_dim)
+        # the constants of the :detect choice
+        test = DetectTest(kernel_type, T)
+        # the values that the choice reads, which also cover every ghost matrix
+        m = min(n_dim, _detect_depth(kernel_type, eqs))
+    end
 
     # slice_offset[j] is a step of (j-1) along dim; only m are needed now.
     for j in 1:m
@@ -273,32 +271,16 @@ function apply_boundary_conditions_for_dim!(c::AbstractArray{T,N}, vs::AbstractA
             workspace.slice[j] -= y_mean
         end
 
-        bcL = kernel_boundary_condition[1]
-        if !(few_points || UG) && (bcL === :poly || bcL === :detect)
-            if bcL === :poly
-                bc_matrix = ghost_matrix
-            elseif m <= n_interior
-                # the tested difference needs one value more than the polynomial
-                bc_matrix = LINEAR_GHOST_MATRIX
-            else
-                ratios = _line_ratios(test, j -> slice_view[j], m)
-                bc_matrix = _rule_matrix(_choose_rule(ratios...), detect_matrix)
+        if UG
+            fill_ghost_points_gaussian!(T, c, idx, c_offset_view, slice_view, y_mean, eqs,
+                                        workspace, :left)
+        else
+            bc_matrix, must_choose = left_rule
+            if must_choose
+                bc_matrix = _choose_line_matrix(test, slice_view, bc_matrix, true)
             end
             fill_ghost_points_polynomial!(c, idx, c_offset_view, bc_matrix, y_mean,
                                           slice_view, :left, eqs, workspace)
-        elseif UG
-            fill_ghost_points_gaussian!(T, c, idx, c_offset_view, slice_view, y_mean, eqs,
-                                        workspace, :left)
-        elseif bcL === :linear || bcL === :quadratic
-            bc_matrix = get_polynomial_ghost_coeffs(bcL, kernel_type)
-            fill_ghost_points_polynomial!(c, idx, c_offset_view, bc_matrix, y_mean,
-                                          slice_view, :left, eqs, workspace)
-        elseif few_points || bcL === :poly || bcL === :detect
-            bc_matrix = get_polynomial_ghost_coeffs(:linear, kernel_type)
-            fill_ghost_points_polynomial!(c, idx, c_offset_view, bc_matrix, y_mean,
-                                          slice_view, :left, eqs, workspace)
-        else
-            throw(ArgumentError("Unsupported boundary condition: $(bcL)"))
         end
     end
 
@@ -325,32 +307,16 @@ function apply_boundary_conditions_for_dim!(c::AbstractArray{T,N}, vs::AbstractA
             workspace.slice[j] -= y_mean
         end
 
-        bcR = kernel_boundary_condition[2]
-        if !(few_points || UG) && (bcR === :poly || bcR === :detect)
-            if bcR === :poly
-                bc_matrix = ghost_matrix
-            elseif m <= n_interior
-                # the tested difference needs one value more than the polynomial
-                bc_matrix = LINEAR_GHOST_MATRIX
-            else
-                ratios = _line_ratios(test, j -> slice_view[m+1-j], m)
-                bc_matrix = _rule_matrix(_choose_rule(ratios...), detect_matrix)
+        if UG
+            fill_ghost_points_gaussian!(T, c, idx, c_offset_view, slice_view, y_mean, eqs,
+                                        workspace, :right)
+        else
+            bc_matrix, must_choose = right_rule
+            if must_choose
+                bc_matrix = _choose_line_matrix(test, slice_view, bc_matrix, false)
             end
             fill_ghost_points_polynomial!(c, idx, c_offset_view, bc_matrix, y_mean,
                                           slice_view, :right, eqs, workspace)
-        elseif UG
-            fill_ghost_points_gaussian!(T, c, idx, c_offset_view, slice_view, y_mean, eqs,
-                                        workspace, :right)
-        elseif bcR === :linear || bcR === :quadratic
-            bc_matrix = get_polynomial_ghost_coeffs(bcR, kernel_type)
-            fill_ghost_points_polynomial!(c, idx, c_offset_view, bc_matrix, y_mean,
-                                          slice_view, :right, eqs, workspace)
-        elseif few_points || bcR === :poly || bcR === :detect
-            bc_matrix = get_polynomial_ghost_coeffs(:linear, kernel_type)
-            fill_ghost_points_polynomial!(c, idx, c_offset_view, bc_matrix, y_mean,
-                                          slice_view, :right, eqs, workspace)
-        else
-            throw(ArgumentError("Unsupported boundary condition: $(bcR)"))
         end
     end
 end

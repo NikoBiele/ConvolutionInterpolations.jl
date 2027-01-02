@@ -10,13 +10,19 @@ function expected_detect_rule(values::Vector{Float64}, kernel::Symbol)
     y = big.(values)
     # the difference of a given order that starts at value `first`
     difference(k, first) = sum((-1)^i * binomial(k, i) * y[first + i] for i in 0:k)
-    noise = maximum(abs(difference(order, first)) for first in 1:3)
-    quadratic = maximum(abs(difference(3, first)) for first in 1:3)
-    linear = maximum(abs(difference(2, first)) for first in 1:3)
+    n = length(values)
+    positions = 1:min(3, n - 3)
+    quadratic = maximum(abs(difference(3, first)) for first in positions)
+    linear = maximum(abs(difference(2, first)) for first in positions)
+    if n <= order
+        # too few values for the polynomial rule
+        return quadratic < linear ? :quadratic : :linear
+    end
+    noise = maximum(abs(difference(order, first)) for first in 1:min(3, n - order))
     # noise of size s has differences of the size s * sqrt(binomial(2k, k))
     typical_size = sqrt(binomial(big(2 * order), order))
     polynomial = CI.GHOST_AMPLIFICATION[kernel] * noise / typical_size
-    lowest, highest = extrema(y[1:(order + 3)])
+    lowest, highest = extrema(y[1:min(n, order + 3)])
 
     if polynomial <= min(quadratic, linear) && noise <= highest - lowest
         return :detect
@@ -75,6 +81,48 @@ end
         end
         # the data call for each of the three rules
         @test chosen == Set((:detect, :quadratic, :linear))
+    end
+
+    @testset "axes with few points" begin
+        println("    - short axes choose between the quadratic and the linear rule...")
+        chosen = Set{Symbol}()
+        for kernel in kernels
+            num_ghost = ConvolutionInterpolations.get_equations_for_degree(kernel) - 1
+            width = ConvolutionInterpolations.GHOST_WIDTHS[kernel].narrow
+            agree = true
+            lazy_agrees = true
+            for n in 4:width, noise in (0.0, 1e-2, 1.0), seed in 1:5
+                axis = range(0.0, 1.0, length = n)
+                values = exp.(axis) .* cos.(3 .* axis) .+ noise .* stable_randn(seed, n)
+                rule = expected_detect_rule(values, kernel)
+                push!(chosen, rule)
+                ghosts = detect_test_coefs(values, kernel, :detect)[1:num_ghost]
+                agree &= ghosts == detect_test_coefs(values, kernel, rule)[1:num_ghost]
+                # a lazy interpolant makes the same choice, at both ends
+                f = convolution_interpolation(axis, values; kernel)
+                f_lazy = convolution_interpolation(axis, values; kernel, lazy = true)
+                lazy_agrees &= isapprox(f.(0.0:0.05:1.0), f_lazy.(0.0:0.05:1.0);
+                                        rtol = 1e-12)
+            end
+            @test agree
+            @test lazy_agrees
+            # three points leave no choice
+            values = [1.0, 2.0, 4.0]
+            @test detect_test_coefs(values, kernel, :detect) ==
+                  detect_test_coefs(values, kernel, :linear)
+        end
+        @test chosen == Set((:quadratic, :linear))
+
+        # a parabola is exact with four points per axis, corners included
+        parabola(x) = sum(x)^2 + x[1]
+        for dims in (Val(1), Val(2), Val(3)), kernel in (:a4, :b7, :c13),
+            lazy in (false, true)
+
+            knots, values = detect_test_data(parabola, dims, 4)
+            f = convolution_interpolation(knots, values; kernel, lazy)
+            x = ntuple(d -> 0.05 * d, dims)
+            @test f(x...) ≈ parabola(x) rtol = 1e-12
+        end
     end
 
     @testset "amplification of noise" begin

@@ -78,36 +78,6 @@ function _detect_depth(kernel::Symbol, eqs::Int)
     return max(GHOST_WIDTHS[kernel].narrow + 3, eqs)
 end
 
-"""
-    _blocked_side_rule(bc::Symbol, kernel::Symbol, n::Int)
-
-The ghost matrix of one side of an axis with `n` data values, and whether the lines must
-pass the `:detect` test to use it. A line that fails the test takes the linear rule, and so
-does every line where the axis has too few values for the polynomial or for its test.
-"""
-function _blocked_side_rule(bc::Symbol, kernel::Symbol, n::Int)
-    narrow = get_polynomial_ghost_coeffs(:poly, kernel)
-    width = size(narrow, 2)
-    if bc === :linear
-        return LINEAR_GHOST_MATRIX, false
-    elseif bc === :quadratic
-        return QUADRATIC_GHOST_MATRIX, false
-    elseif bc === :poly
-        if n < width
-            return LINEAR_GHOST_MATRIX, false
-        end
-        return narrow, false
-    elseif bc === :detect
-        # the test takes differences of order `width`, which need one value more
-        if n < width + 1
-            return LINEAR_GHOST_MATRIX, false
-        end
-        wide = GHOST_MATRICES[GHOST_WIDTHS[kernel].wide]
-        return detect_ghost_matrix(narrow, wide, n), true
-    end
-    throw(ArgumentError("Unsupported boundary condition: $(bc)"))
-end
-
 # Copy the `depth` data values nearest to the boundary of every line of a block. `start` is
 # the linear index in `c` of the boundary value of the first line, `line_step` the distance
 # in memory from one line to the next, and `inward` that from one value of a line to the
@@ -186,12 +156,17 @@ function _judge_block!(buffers::BlockBuffers{T,A}, test::DetectTest{A},
     (; centered, lowest, highest, worst, quadratic, linear) = buffers
     (; noise_ratio, quadratic_ratio) = buffers
     window = min(depth, K + 2)
+    # without enough values for the tested difference, the polynomial rule is ruled out
+    first_worst = zero(A)
+    if window < K
+        first_worst = A(Inf)
+    end
 
     # the range of every line
     @inbounds @simd ivdep for i in 1:num_lines
         lowest[i] = centered[i, 1]
         highest[i] = centered[i, 1]
-        worst[i] = zero(A)
+        worst[i] = first_worst
         quadratic[i] = zero(A)
         linear[i] = zero(A)
     end
@@ -397,7 +372,7 @@ end
 # How many data values the ghost points of one side of an axis are extrapolated from, and
 # how much that can amplify noise
 function _ghost_reach(bc::Symbol, kernel::Symbol, n::Int)
-    matrix, _ = _blocked_side_rule(bc, kernel, n)
+    matrix, _ = _candidate_rule(bc, kernel, n)
     reach = size(matrix, 2)
     if reach <= 3
         return reach, 1.0
@@ -477,7 +452,7 @@ function fill_ghost_points_blocked!(c::Array{T,N}, dim::Int, eqs::NTuple{N,Int},
         end
     end)
     for right in (false, true)
-        matrix, tested = _blocked_side_rule(bc[dim][right ? 2 : 1], kernel, n[dim])
+        matrix, tested = _candidate_rule(bc[dim][right ? 2 : 1], kernel, n[dim])
         side = _BlockSide(c, dim, block_dim, num_ghost, n[dim], right)
         if !tested
             _fill_lines!(buffers, c, side, all_lines, matrix, num_ghost)

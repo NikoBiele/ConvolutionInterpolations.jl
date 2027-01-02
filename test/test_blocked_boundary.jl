@@ -70,7 +70,7 @@ function reference_side!(coefs::Array{T,N}, dim::Int, right::Bool, sizes, eqs, b
     n = sizes[dim]
     num_ghost = eqs[dim] - 1
     side_rule = right ? bc[dim][2] : bc[dim][1]
-    matrix, tested = CI._blocked_side_rule(side_rule, kernels[dim], n)
+    matrix, tested = CI._candidate_rule(side_rule, kernels[dim], n)
 
     # the index `j - 1` steps inside the boundary on a line, so ghost point g has j = 1 - g
     step(j) = right ? num_ghost + n + 1 - j : num_ghost + j
@@ -247,6 +247,12 @@ end
 
             blocked, per_line = blocked_and_per_line(
                 Float64, sizes, (:b7, :b5), (rule, rule), :smooth)
+            @test blocked == per_line
+        end
+        # every number of values up to those that :c13 needs, next to a longer axis
+        for n in 3:16, kind in (:smooth, :noisy)
+            blocked, per_line = blocked_and_per_line(
+                Float64, (n, 17, n), (:c13, :b5, :c9), (detect, detect, detect), kind)
             @test blocked == per_line
         end
     end

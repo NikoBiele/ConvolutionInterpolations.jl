@@ -17,6 +17,9 @@
 # little about the data. Such a line is judged instead by the data lines that it is
 # extrapolated from, by the least favourable of them.
 #
+# The polynomial rule needs enough data values for its difference. On a shorter axis the
+# choice is between the quadratic and the linear rule, which takes `MIN_DETECT_VALUES`.
+#
 # The choice needs only two ratios of the estimates, which do not depend on the scale of the
 # data, so `Float32` holds them for every element type.
 
@@ -26,6 +29,9 @@ const QUADRATIC_RULE = UInt8(2)
 const LINEAR_RULE = UInt8(3)
 # stands for lines of every rule
 const ALL_RULES = UInt8(0)
+
+# The fewest data values for which `:detect` has a choice: a third difference takes four
+const MIN_DETECT_VALUES = 4
 
 """
     GHOST_AMPLIFICATION
@@ -118,11 +124,51 @@ end
 end
 
 """
+    _candidate_rule(bc::Symbol, kernel::Symbol, n::Int)
+
+Which ghost rule is possible on one side of an axis with `n` data values, before looking at
+the data: the ghost matrix of the rule with the highest order, and whether every line still
+has to choose between this rule and those of lower order.
+
+Only `:detect` leaves a choice, which `_choose_rule` makes from the data of each line:
+- with enough values for the noise estimate of the kernel, between the polynomial, the
+  quadratic and the linear rule
+- with fewer values, but at least `MIN_DETECT_VALUES`, between the quadratic and the linear
+  rule
+With fewer values still, every line takes the linear rule.
+"""
+function _candidate_rule(bc::Symbol, kernel::Symbol, n::Int)
+    narrow = get_polynomial_ghost_coeffs(:poly, kernel)
+    width = size(narrow, 2)
+    if bc === :linear
+        return LINEAR_GHOST_MATRIX, false
+    elseif bc === :quadratic
+        return QUADRATIC_GHOST_MATRIX, false
+    elseif bc === :poly
+        if n < width
+            return LINEAR_GHOST_MATRIX, false
+        end
+        return narrow, false
+    elseif bc === :detect
+        if n < MIN_DETECT_VALUES
+            return LINEAR_GHOST_MATRIX, false
+        elseif n < width + 1
+            # the difference has the order `width`, which takes one value more
+            return QUADRATIC_GHOST_MATRIX, true
+        end
+        wide = GHOST_MATRICES[GHOST_WIDTHS[kernel].wide]
+        return detect_ghost_matrix(narrow, wide, n), true
+    end
+    throw(ArgumentError("Unsupported boundary condition: $(bc)"))
+end
+
+"""
     _line_ratios(test::DetectTest, value, depth::Int)
 
 The ratios of `_rule_ratios` for one line. The noise estimate is infinite where the data
-fail the range test. `value(j)` is the data value `j - 1` steps inside the boundary, minus
-the mean of the `depth` values that are read.
+fail the range test, and where there are too few of them for the difference. `value(j)` is
+the data value `j - 1` steps inside the boundary, minus the mean of the `depth` values that
+are read.
 """
 @inline function _line_ratios(test::DetectTest{A}, value::F, depth::Int) where {A,F}
     num_weights = length(test.weights)
@@ -135,6 +181,9 @@ the mean of the `depth` values that are read.
     largest = max(abs(lowest), abs(highest))
 
     worst = zero(A)
+    if window < num_weights
+        worst = A(Inf)
+    end
     for skipped in 0:(window - num_weights)
         difference = zero(A)
         @inbounds for d in 1:num_weights
@@ -158,4 +207,18 @@ the mean of the `depth` values that are read.
     tolerance = A(highest - lowest) + test.growth * A(largest)
     noise = ifelse(worst > tolerance, A(Inf), worst * test.noise_factor)
     return _rule_ratios(noise, quadratic, linear)
+end
+
+# The ghost matrix that `:detect` chooses for one line, from the values nearest to the
+# boundary in increasing index order, minus their mean: on the right side the last value is
+# the one at the boundary. `polynomial` is the matrix of the polynomial rule.
+function _choose_line_matrix(test::DetectTest, values::AbstractVector,
+                             polynomial::Matrix{Int}, left::Bool)
+    depth = length(values)
+    if left
+        ratios = _line_ratios(test, j -> values[j], depth)
+    else
+        ratios = _line_ratios(test, j -> values[depth+1-j], depth)
+    end
+    return _rule_matrix(_choose_rule(ratios...), polynomial)
 end

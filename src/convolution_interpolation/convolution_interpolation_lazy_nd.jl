@@ -11,29 +11,32 @@
     return :(($narrow, $wide))
 end
 
-# Eager's ghost rule for one side of one axis (see `create_convolutional_coefs`), always as
+# Eager's ghost rule for one side of one axis (`_candidate_rule`), always as
 # (matrix, detect, reach) so that tuples of rules have one concrete type: the ghost matrix,
-# with detect = true for :detect (then decided per line between it and the linear matrix);
-# and how many interior values along the axis, from the boundary inward, the rule reads.
+# with detect = true where every line still has to choose its rule; and how many interior
+# values along the axis, from the boundary inward, the rule reads.
 # `narrow` and `wide` are the kernel's polynomial ghost matrices (`_poly_ghost_matrices`).
-function _lazy_side_rule(bc::Symbol, narrow::Matrix{Int}, wide::Matrix{Int}, n::Int,
-                         eqs::Int)
+function _lazy_candidate_rule(bc::Symbol, narrow::Matrix{Int}, wide::Matrix{Int},
+                              n::Int, eqs::Int)
     # no ghost points on this axis: never used
     eqs == 1 && return LINEAR_GHOST_MATRIX, false, 0
-    # too few values for the polynomial matrix
-    few_points = n < size(narrow, 2)
+    width = size(narrow, 2)
     if bc === :linear
         return LINEAR_GHOST_MATRIX, false, size(LINEAR_GHOST_MATRIX, 2)
     elseif bc === :quadratic
         return QUADRATIC_GHOST_MATRIX, false, size(QUADRATIC_GHOST_MATRIX, 2)
-    # eager falls back to the linear matrix; the test of :detect needs one value more
-    elseif few_points || (bc === :detect && n == size(narrow, 2))
+    # too few values for the polynomial, or for the choice of :detect
+    elseif (bc === :poly && n < width) || (bc === :detect && n < MIN_DETECT_VALUES)
         return LINEAR_GHOST_MATRIX, false, size(LINEAR_GHOST_MATRIX, 2)
     elseif bc === :poly
-        return narrow, false, size(narrow, 2)
+        return narrow, false, width
     # decided per line; eager reads m values
     elseif bc === :detect
-        m = min(n, max(size(narrow, 2) + 3, eqs))
+        m = min(n, max(width + 3, eqs))
+        if n < width + 1
+            # too few values for the difference that the polynomial rule needs
+            return QUADRATIC_GHOST_MATRIX, true, m
+        end
         return detect_ghost_matrix(narrow, wide, n), true, m
     else
         throw(ArgumentError("unsupported boundary condition: $bc"))
@@ -131,8 +134,8 @@ stores them. The data values the cell's stencil and ghost rules need are copied 
 local patch, then the ghosts are filled axis by axis (1 to N) with `_compensated_row_dot` in
 eager's term order, so each ghost is computed once, and a value outside the domain in
 several axes is formed from the rounded ghosts of the lower axes, bit for bit as in
-`create_convolutional_coefs`. Each line takes eager's ghost rule (`_lazy_side_rule`),
-including the choice of :detect and the linear rule on short axes. A line through ghost
+`create_convolutional_coefs`. Each line takes eager's ghost rule (`_lazy_candidate_rule`),
+including the choice of :detect and the rules on short axes. A line through ghost
 points is judged by the data lines it is extrapolated from, as in eager
 (`_lazy_judge_lines!`).
 Only the lines the stencil needs are filled: in the pass of axis d, the lower axes range
@@ -287,15 +290,15 @@ end
     return nothing
 end
 
-# Eager's ghost rule for one side of one axis, as `_lazy_side_rule` returns it. A periodic
-# axis has no rule to apply: the entry only keeps the tuple of rules concretely typed, and
-# its reach of zero leaves the patch at the stencil.
+# Eager's ghost rule for one side of one axis, as `_lazy_candidate_rule` returns it. A
+# periodic axis has no rule to apply: the entry only keeps the tuple of rules concretely
+# typed, and its reach of zero leaves the patch at the stencil.
 function _lazy_axis_rule(bc::Symbol, periodic::Bool, narrow::Matrix{Int},
                          wide::Matrix{Int}, n::Int, eqs::Int)
     if periodic
         return LINEAR_GHOST_MATRIX, false, 0
     end
-    return _lazy_side_rule(bc, narrow, wide, n, eqs)
+    return _lazy_candidate_rule(bc, narrow, wide, n, eqs)
 end
 
 # The positions along one axis of the patch that are read from the data: those inside the

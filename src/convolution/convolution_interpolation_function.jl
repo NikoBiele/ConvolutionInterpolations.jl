@@ -55,8 +55,9 @@ handling.
     the error of each rule from differences of the data and takes the smallest. Smooth data
     get the polynomial, so the error at the ends approaches that of the interior as the
     grid is refined. Where the data are noisy, or jump, it takes one of the other two, which
-    amplify noise less. Edges and corners in two or more dimensions follow the lines of data
-    that they are extrapolated from.
+    amplify noise less. An axis too short for the polynomial takes one of these two as well,
+    and always `:linear` with fewer than four points. Edges and corners in two or more
+    dimensions follow the lines of data that they are extrapolated from.
   - `:poly` always extrapolates a polynomial, for `:a4` and the `b` kernels of a lower
     degree than `:detect` does. It keeps the order of the kernel up to the ends, but for
     these kernels usually with a larger error there.

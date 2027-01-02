@@ -37,8 +37,9 @@ extrapolate, build an interpolant with `convolution_interpolation` instead.
 The high-order boundary values need a minimum number of points along an axis: with the
 default `bc = :detect`, 5 for `:a3` to `:a7`, 7 for `:b5`, 9 for `:b7` to `:b13` and `:c7`,
 11 for `:c9` and 15 for `:c13`, and one fewer with `bc = :poly`. An axis with fewer points
-is resampled without an error, with linear boundary values at its ends: exact for a straight
-line, less accurate otherwise.
+is resampled without an error, but less accurately at its ends. With `:detect` and at least
+four points its boundary values are quadratic or linear, whichever suits the data better.
+Otherwise they are linear.
 
 # Returns
 The array of resampled values, with `size(result, d) == length(knots_out[d])`.

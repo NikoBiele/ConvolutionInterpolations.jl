@@ -37,7 +37,10 @@ handling.
 - `fast::Bool=true`: Store the integral tails of antiderivatives at construction, so that
   every evaluation stays O(1). With `fast=false`, antiderivatives are summed over all
   coefficients at every evaluation (O(data) per evaluation, no stored tails), which avoids
-  the tail arrays for a few integrals of a large dataset. Only affects `derivative < 0`.
+  the tail arrays for a few integrals of a large dataset. With the coefficients, the tails
+  take as many arrays of the size of the data as the product of `1 + m` over the integrated
+  axes, with `m` the order of each: 27 for the twofold integral along three axes. An error
+  is raised if that exceeds the memory of the machine. Only affects `derivative < 0`.
 - `extrap=:throw`: Behavior outside the grid domain.
   Options: `:throw`, `:flat`, `:line`, `:natural` (uniform grids only) or `:periodic`. With
   `:periodic` a point outside the grid is moved into it by a whole number of periods, in

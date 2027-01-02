@@ -187,6 +187,54 @@ function _build_region_tails(coefs::AbstractArray{T,N}, kernels::NTuple{N,Symbol
 end
 
 """
+    _integral_table_bytes(E, sizes, orders)
+
+Memory in bytes that the coefficients and the region tails of `_build_region_tails` take
+together while they are built, for coefficients of the sizes `sizes` with elements of type
+`E`. An axis of integral order m holds the coefficients themselves and m powers of the
+position within the cell, so the product of 1 + m over the integral dimensions counts the
+arrays of the size of the coefficients.
+
+Elements with components (static arrays) take twice that, since the tails of every component
+are built on their own before they are joined.
+"""
+function _integral_table_bytes(::Type{E}, sizes::NTuple{N,Int},
+                               orders::NTuple{N,Int}) where {E,N}
+    if isbitstype(E)
+        element_bytes = sizeof(E)
+    else
+        # a reference in the array and the number it points to, for BigFloat
+        element_bytes = sizeof(Ptr{Cvoid}) + Base.summarysize(zero(E))
+    end
+    if E <: StaticArray
+        element_bytes *= 2
+    end
+    # in Float64, since these products can exceed the range of Int
+    n_arrays = prod(order -> 1.0 + max(-order, 0), orders)
+    return prod(Float64, sizes) * n_arrays * element_bytes
+end
+
+"""
+    _check_integral_memory(E, sizes, orders; available = Sys.total_memory())
+
+Raise an error if the tables of `_build_region_tails` need more than `available` bytes, by
+default the memory of the machine (see `_integral_table_bytes`). Called before anything is
+built.
+"""
+function _check_integral_memory(::Type{E}, sizes::NTuple{N,Int}, orders::NTuple{N,Int};
+                                available::Real=Sys.total_memory()) where {E,N}
+    needed = _integral_table_bytes(E, sizes, orders)
+    if needed > available
+        error("the stored tables of these antiderivatives (derivative = $orders) need " *
+              "about $(round(needed / 2^30; sigdigits = 3)) GB, more than the " *
+              "$(round(available / 2^30; digits = 1)) GB of this machine. Use a coarser " *
+              "grid or lower integral orders, or fast = false, which stores no tables " *
+              "and sums over the data at every evaluation instead.")
+    end
+    return nothing
+end
+
+"""
     _far_stencil_rows(Val(kernel), Val(M), T)
 
 Anchored weights of a cell whose whole stencil lies beyond the anchor's reach (every

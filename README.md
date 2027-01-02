@@ -13,7 +13,7 @@ ConvolutionInterpolations.jl interpolates data by convolution with a piecewise-p
 - **High-order derivatives**: continuous up to the 8th on uniform and nonuniform grids
 - **Repeated integrals up to 14th order** on uniform grids, mixed per axis with derivatives, from the same samples
 - **Scattered data**: smoothing fits with automatically chosen smoothing, or exact interpolation, with derivatives and integrals
-- **Vector fields**: static vectors or matrices as values, on grids and from scattered points
+- **Vector fields**: static vectors or matrices as values, on grids and from scattered points, with derivatives and integrals
 - **Vector calculus**: gradient, Hessian, Laplacian, Jacobian, divergence and curl of the interpolant
 - **Automatic differentiation**: ForwardDiff and ChainRules rules that read the analytic derivatives, and Enzyme without rules
 - **Gaussian smoothing** of noisy gridded data and **grid-to-grid resampling**

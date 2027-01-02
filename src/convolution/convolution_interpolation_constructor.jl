@@ -64,11 +64,13 @@ available there.
   construction) and there are no antiderivatives, and eager mode otherwise. Automatically
   disabled for `:a0` and `:a1`, and not available on nonuniform grids.
 - `fast::Bool=true`: Whether antiderivatives store their region tails at construction (the
-  left-of-stencil sums of every region, a few arrays the size of the coefficients per
-  integral dimension), which makes every evaluation independent of the grid size. With
-  `fast = false` nothing beyond the coefficients is stored and each antiderivative
-  evaluation sums over the coefficients up to the stencil instead: O(data) per query, no
-  extra memory. Interpolation and derivatives are identical either way.
+  left-of-stencil sums of every region), which makes every evaluation independent of the
+  grid size. Together with the coefficients they take as many arrays of the size of the data
+  as the product of `1 + m` over the integrated axes, with `m` the order of each. An error
+  is raised if that exceeds the memory of the machine. With `fast = false` nothing beyond the
+  coefficients is stored and each antiderivative evaluation sums over the coefficients up to
+  the stencil instead: O(data) per query, no extra memory. Interpolation and derivatives are
+  identical either way.
 
 # Returns
 A `ConvolutionInterpolation` object callable at arbitrary points within the grid domain.
@@ -409,7 +411,19 @@ function _build_uniform_convolution(knots::NTuple{N,AbstractVector},
     h = ntuple(d -> (last(knots[d]) - first(knots[d]))/(length(knots[d]) - 1), N)
 
     all_kernels_low_order = all(d -> kernel[d] == :a0 || kernel[d] == :a1, 1:N)
-    coefs, knots_new = if LZ || all_kernels_low_order
+    without_ghosts = LZ || all_kernels_low_order
+
+    # antiderivatives store their region tails only when asked for (fast = true) and for at
+    # most 3 integral dimensions; without them every evaluation sums over the coefficients
+    # directly
+    stores_tails = FAST && 1 <= n_integral <= 3
+    if stores_tails
+        # refused here, before anything is built
+        n_ghosts = without_ghosts ? ntuple(_ -> 0, N) : ntuple(d -> 2 * (eqs[d] - 1), N)
+        _check_integral_memory(E, size(vs) .+ n_ghosts, derivative)
+    end
+
+    coefs, knots_new = if without_ghosts
         _build_lazy_coefs(knots, vs)
     else
         _build_eager_coefs(knots, vs, eqs, bc, kernel, h, Val(false); periods)
@@ -441,10 +455,7 @@ function _build_uniform_convolution(knots::NTuple{N,AbstractVector},
             d -> derivative[d] < 0 ?
                  _near_anchor_entries(T, kernel[d], -derivative[d], eqs[d]) :
                  Matrix{T}(undef, 0, 0), N)
-        # region tails only when asked for (fast = true) and for at most 3 integral
-        # dimensions; without them every antiderivative evaluation sums over the
-        # coefficients directly
-        if FAST && count(<(0), derivative) <= 3
+        if stores_tails
             integral_tails = _build_region_tails(coefs, kernel, derivative, eqs)
         else
             integral_tails = Vector{Array{E,N}}[]
